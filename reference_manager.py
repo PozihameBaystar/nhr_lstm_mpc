@@ -3,13 +3,15 @@ import pandas as pd
 
 
 class ReferenceManager:
-    def __init__(self, csv_path, dt):
+    def __init__(self, csv_path, dt, num_laps=1):
         data = pd.read_csv(csv_path, skipinitialspace=True)
         data.columns = data.columns.str.strip()
 
         self.X_ref = data[["x", "y", "c", "s"]].to_numpy(dtype=np.float64)
         self.dt = float(dt)
         self.U_ref = self._estimate_inputs(self.X_ref, self.dt)
+        self.num_laps = max(int(num_laps), 1)
+        self._n = len(self.X_ref)  # 1周分の点数
 
     @staticmethod
     def _estimate_inputs(X_ref, dt):
@@ -34,20 +36,28 @@ class ReferenceManager:
         return np.vstack((U_ref, U_ref[-1]))
 
     def __len__(self):
-        return len(self.X_ref)
+        # num_laps 周分の総ステップ数を返す
+        return self._n * self.num_laps
 
     def get_state(self, index):
-        idx = int(np.clip(index, 0, len(self.X_ref) - 1))
+        # 周回折り返し: index % _n で1周分に写像
+        # ただし全周回を超えたら最終点に固定
+        index = int(np.clip(index, 0, len(self) - 1))
+        idx = index % self._n
         return self.X_ref[idx].copy()
 
     def get_input(self, index):
-        idx = int(np.clip(index, 0, len(self.U_ref) - 1))
+        index = int(np.clip(index, 0, len(self) - 1))
+        idx = index % self._n
         return self.U_ref[idx].copy()
 
     def get_window(self, index, horizon):
         indices = np.arange(index, index + horizon + 1)
-        indices = np.clip(indices, 0, len(self.X_ref) - 1)
+        # 全周回を超えた分は最終点に固定、その前は折り返し
+        total = len(self)
+        indices_clipped = np.clip(indices, 0, total - 1)
+        indices_wrapped = indices_clipped % self._n
 
-        x_window = self.X_ref[indices].copy()
-        u_window = self.U_ref[indices[:-1]].copy()
+        x_window = self.X_ref[indices_wrapped].copy()
+        u_window = self.U_ref[indices_wrapped[:-1]].copy()
         return x_window, u_window

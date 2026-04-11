@@ -1,6 +1,13 @@
 import numpy as np
 from utils import exact_div_float
 
+
+def _to_rng(rng=None):
+    if rng is None:
+        return np.random.default_rng()
+    return rng
+
+
 def ss_disc_euler_nhr(
         x: np.ndarray,
         u: np.ndarray,
@@ -132,6 +139,7 @@ def make_twist_from_jerk(
         control_time_step: float,
         control_limit: np.ndarray,
         jerk_limit: np.ndarray,
+        rng=None,
 ) -> np.ndarray:
     """
     Generate a twist input for a nonholonomic robot given jerk limits.
@@ -143,17 +151,18 @@ def make_twist_from_jerk(
     Returns:
         Trajectory of control inputs, shape (N, m), where N is the number of time steps.
     """
-    num_steps = int(time / control_time_step)
+    rng = _to_rng(rng)
+    num_steps = exact_div_float(time, control_time_step)
     trajectory = np.zeros((num_steps, 2))
 
     # Generate jerk
-    jerks = np.random.uniform(-jerk_limit, jerk_limit, size=(num_steps, 2))
+    jerks = rng.uniform(-jerk_limit, jerk_limit, size=(num_steps, 2))
 
     # Generate control inputs based on jerk limits
     for i in range(num_steps):
         jerk = jerks[i]
         if i == 0:
-            trajectory[i] = np.random.uniform(-control_limit, control_limit,size=2)  # Initial control input
+            trajectory[i] = rng.uniform(-control_limit, control_limit, size=2)  # Initial control input
         else:
             trajectory[i] = trajectory[i-1] + 0.5 * jerk * control_time_step**2  # Update control input based on jerk
             trajectory[i] = np.clip(trajectory[i], -control_limit, control_limit)  # Ensure control limits are respected
@@ -166,6 +175,7 @@ def make_twist_from_accel(
         accel_time_step: float,
         control_limit: np.ndarray,
         accel_limit: np.ndarray,
+        rng=None,
 ) -> np.ndarray:
     """
     Generate a twist input for a nonholonomic robot given acceleration limits.
@@ -178,23 +188,87 @@ def make_twist_from_accel(
     Returns:
         Trajectory of control inputs, shape (N, m), where N is the number of time steps.
     """
+    rng = _to_rng(rng)
     num_steps = exact_div_float(time, control_time_step)
     accel_horizon = exact_div_float(accel_time_step, control_time_step)
     accel_nums = exact_div_float(time, accel_time_step)
     trajectory = np.zeros((num_steps, 2))
 
-    # Generate acceleration
+    # Generate piecewise-constant acceleration profile.
     accels = []
-    for i in range(accel_nums):
-        accels.append(np.random.uniform(-accel_limit, accel_limit, size=(accel_horizon, 2)))
+    for _ in range(accel_nums):
+        accel_block = rng.uniform(-accel_limit, accel_limit, size=2)
+        accels.append(np.repeat(accel_block[None, :], accel_horizon, axis=0))
     accels = np.vstack(accels)
 
     # Generate control inputs based on acceleration limits
     for i in range(num_steps):
         accel = accels[i]
         if i == 0:
-            trajectory[i] = np.random.uniform(-control_limit, control_limit,size=2)  # Initial control input
+            trajectory[i] = rng.uniform(-control_limit, control_limit, size=2)  # Initial control input
         else:
             trajectory[i] = trajectory[i-1] + accel * control_time_step  # Update control input based on acceleration
             trajectory[i] = np.clip(trajectory[i], -control_limit, control_limit)  # Ensure control limits are respected
+    return trajectory
+
+
+def make_twist_balanced(
+        num_steps: int,
+        control_time_step: float,
+        control_limit: np.ndarray,
+        accel_limit: np.ndarray,
+        switch_prob: float = 0.08,
+        edge_prob: float = 0.35,
+        edge_level_min: float = 0.7,
+        filter_tau: float = 0.35,
+        noise_std: np.ndarray | float = 0.02,
+        rng=None,
+) -> np.ndarray:
+    """
+    Generate a smooth but diverse control sequence for identification.
+
+    The sequence is intentionally designed to:
+    - cover interior and boundary regions of the control domain,
+    - respect acceleration constraints,
+    - avoid overly correlated random-walk-only excitation.
+    """
+    rng = _to_rng(rng)
+    num_steps = int(num_steps)
+    if num_steps <= 0:
+        raise ValueError("num_steps must be > 0")
+
+    control_limit = np.asarray(control_limit, dtype=np.float64).reshape(2)
+    accel_limit = np.asarray(accel_limit, dtype=np.float64).reshape(2)
+    noise_std = np.asarray(noise_std, dtype=np.float64)
+    if noise_std.ndim == 0:
+        noise_std = np.full(2, float(noise_std), dtype=np.float64)
+    noise_std = np.broadcast_to(noise_std, (2,)).copy()
+
+    switch_prob = float(np.clip(switch_prob, 0.0, 1.0))
+    edge_prob = float(np.clip(edge_prob, 0.0, 1.0))
+    edge_level_min = float(np.clip(edge_level_min, 0.0, 1.0))
+    alpha = min(float(control_time_step / max(filter_tau, 1e-6)), 1.0)
+    du_max = accel_limit * float(control_time_step)
+
+    trajectory = np.zeros((num_steps, 2), dtype=np.float64)
+    u_curr = rng.uniform(-control_limit, control_limit, size=2)
+    u_target = u_curr.copy()
+
+    for i in range(num_steps):
+        if i == 0 or rng.random() < switch_prob:
+            if rng.random() < edge_prob:
+                sign = rng.choice(np.array([-1.0, 1.0]), size=2)
+                scale = edge_level_min + (1.0 - edge_level_min) * rng.random(2)
+                u_target = sign * scale * control_limit
+            else:
+                u_target = rng.uniform(-control_limit, control_limit, size=2)
+
+        u_des = (1.0 - alpha) * u_curr + alpha * u_target
+        if np.any(noise_std > 0.0):
+            u_des = u_des + rng.normal(0.0, noise_std, size=2)
+
+        du = np.clip(u_des - u_curr, -du_max, du_max)
+        u_curr = np.clip(u_curr + du, -control_limit, control_limit)
+        trajectory[i] = u_curr
+
     return trajectory

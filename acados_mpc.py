@@ -85,6 +85,8 @@ class AcadosNHRMPC:
         ocp.solver_options.qp_solver = "PARTIAL_CONDENSING_HPIPM"
         ocp.solver_options.hessian_approx = "GAUSS_NEWTON"
         ocp.solver_options.print_level = 0
+        ocp.solver_options.levenberg_marquardt = 1e-4
+        ocp.solver_options.qp_solver_iter_max = 200
 
         self.solver = AcadosOcpSolver(
             ocp,

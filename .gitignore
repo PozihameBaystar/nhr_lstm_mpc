@@ -1,19 +1,48 @@
+# Python
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+*.egg-info/
+dist/
+build/
+
+# Windows
 *:Zone.Identifier
 
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Checkpoints (model weights)
 checkpoints/*
 !checkpoints/.gitkeep
 
+# Simulation outputs
 simulation_logs/*
 !simulation_logs/.gitkeep
 
+# acados generated code and JSON
 acados_generated/
+*.acados.json
 
+# Dataset and track
 data/
-simulation_logs/
 track_data/
 
+# l4casadi build artifacts
+*.so
+*.dylib
+
+# Misc
 .codex
