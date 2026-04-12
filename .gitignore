@@ -25,8 +25,7 @@ env/
 *.swo
 
 # Checkpoints (model weights)
-checkpoints/*
-!checkpoints/.gitkeep
+# tracked
 
 # Simulation outputs
 simulation_logs/*
@@ -38,7 +37,7 @@ acados_generated/
 
 # Dataset and track
 data/
-track_data/
+# track_data/ is tracked
 
 # l4casadi build artifacts
 *.so
@@ -46,3 +45,4 @@ track_data/
 
 # Misc
 .codex
+.claude

@@ -61,7 +61,7 @@ class AcadosLearnedMPC:
         u_min,
         u_max,
         code_export_directory,
-        nlp_solver_type="SQP_RTI",
+        nlp_solver_type="SQP",
     ):
         self.wrapper = wrapper
         self.dt = float(dt)

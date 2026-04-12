@@ -8,10 +8,26 @@ from nhr_function import ss_disc_sincos_nhr
 from reference_manager import ReferenceManager
 
 
+def resolve_reference_index(ref_manager, step_index, x_current, reference_mode, prev_ref_index, reference_search_window):
+    if reference_mode == "time_scroll":
+        return int(step_index)
+    if reference_mode == "nearest_waypoint":
+        return ref_manager.get_forward_window_nearest_index(
+            prev_index=prev_ref_index,
+            state=x_current,
+            search_window=reference_search_window,
+            allow_stay=False,
+        )
+    raise ValueError(f"unknown reference_mode: {reference_mode}")
+
+
 def main():
     ref_path = "./track_data/track_data.csv"
     control_dt = 0.2
     horizon = 15
+    nlp_solver_type = "SQP"
+    reference_mode = "time_scroll"
+    reference_search_window = 80
     u_min = np.array([-2.0, -1.0])
     u_max = np.array([2.0, 1.0])
 
@@ -24,13 +40,16 @@ def main():
         Qf=np.diag([40.0, 40.0, 10.0, 10.0]),
         u_min=u_min,
         u_max=u_max,
+        nlp_solver_type=nlp_solver_type,
     )
 
     x = ref_manager.get_state(0)
     x[:2] += np.array([0.05, -0.05])
+    ref_index = 0
+    ref_index = resolve_reference_index(ref_manager, 0, x, reference_mode, ref_index, reference_search_window)
 
     x_log = [x.copy()]
-    x_ref_log = [ref_manager.get_state(0)]
+    x_ref_log = [ref_manager.get_state(ref_index)]
     u_log = []
     err_log = []
     status_log = []
@@ -38,15 +57,19 @@ def main():
     sim_steps = len(ref_manager) - 1
 
     for k in range(sim_steps):
-        x_ref_window, u_ref_window = ref_manager.get_window(k, horizon)
+        ref_index = resolve_reference_index(
+            ref_manager, k, x, reference_mode, ref_index, reference_search_window
+        )
+        x_ref_window, u_ref_window = ref_manager.get_window(ref_index, horizon)
+        x_ref_next = ref_manager.get_state(ref_index + 1)
         sol = mpc.solve(x, x_ref_window, u_ref_window)
         u = np.clip(sol["u0"], u_min, u_max)
         x = ss_disc_sincos_nhr(x, u, control_dt)
 
         x_log.append(x.copy())
-        x_ref_log.append(ref_manager.get_state(k + 1))
+        x_ref_log.append(x_ref_next)
         u_log.append(u.copy())
-        err_log.append(x[:2] - x_ref_window[0, :2])
+        err_log.append(x[:2] - x_ref_next[:2])
         status_log.append(sol["status"])
 
     x_log = np.asarray(x_log)

@@ -61,3 +61,22 @@ class ReferenceManager:
         x_window = self.X_ref[indices_wrapped].copy()
         u_window = self.U_ref[indices_wrapped[:-1]].copy()
         return x_window, u_window
+
+    def get_forward_window_nearest_index(self, prev_index, state, search_window, allow_stay=False):
+        prev_index = int(np.clip(prev_index, 0, len(self) - 1))
+        search_window = max(int(search_window), 0)
+        state = np.asarray(state, dtype=np.float64).reshape(-1)
+        if state.shape[0] < 2:
+            raise ValueError("state must contain at least x and y")
+
+        start_index = prev_index if allow_stay else min(prev_index + 1, len(self) - 1)
+        end_index = min(prev_index + search_window, len(self) - 1)
+        if end_index < start_index:
+            end_index = start_index
+        candidate_indices = np.arange(start_index, end_index + 1, dtype=np.int64)
+        candidate_wrapped = candidate_indices % self._n
+
+        delta = self.X_ref[candidate_wrapped, :2] - state[:2][None, :]
+        dist_sq = np.einsum("ij,ij->i", delta, delta)
+        best_local = int(np.argmin(dist_sq))
+        return int(candidate_indices[best_local])

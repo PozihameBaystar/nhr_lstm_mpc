@@ -16,7 +16,6 @@ def export_nhr_sincos_model():
     v = casadi.SX.sym("v")
     omega = casadi.SX.sym("omega")
     controls = casadi.vertcat(v, omega)
-
     xdot = casadi.SX.sym("xdot", 4)
 
     f_expl = casadi.vertcat(
@@ -47,7 +46,7 @@ class AcadosNHRMPC:
         u_min,
         u_max,
         code_export_directory="acados_generated/nhr_sincos_mpc",
-        nlp_solver_type="SQP_RTI",
+        nlp_solver_type="SQP",
     ):
         self.dt = float(dt)
         self.horizon = int(horizon)
