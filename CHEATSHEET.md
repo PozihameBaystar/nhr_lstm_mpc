@@ -684,32 +684,32 @@ naive の方が閉ループ性能で勝つことは珍しくありません。
 ### 14.1 学習データ生成
 
 ```bash
-python3 make_and_save_data_sincos.py
+python3 scripts/make_and_save_data_sincos.py
 ```
 
 ### 14.2 History MLP 学習
 
 ```bash
-python3 train_history_mlp.py
+python3 scripts/train_history_mlp.py
 ```
 
 ### 14.3 LSTM 学習
 
 ```bash
-python3 train_lstm.py
+python3 scripts/train_lstm.py
 ```
 
 ### 14.4 rollout 評価
 
 ```bash
-python3 check_history_rollout.py
-python3 check_lstm_rollout.py
+python3 scripts/check_history_rollout.py
+python3 scripts/check_lstm_rollout.py
 ```
 
 ### 14.5 controller 比較
 
 ```bash
-python3 compare_control_sim.py \
+python3 scripts/compare_control_sim.py \
   --controllers baseline_acados baseline_mppi history_mlp_mppi lstm_mppi
 ```
 
@@ -717,10 +717,10 @@ python3 compare_control_sim.py \
 
 ```bash
 # naive
-python3 compare_control_sim.py --controllers baseline_mppi --mppi_gamma 0.0
+python3 scripts/compare_control_sim.py --controllers baseline_mppi --mppi_gamma 0.0
 
 # theory
-python3 compare_control_sim.py --controllers baseline_mppi --mppi_gamma 1.0
+python3 scripts/compare_control_sim.py --controllers baseline_mppi --mppi_gamma 1.0
 ```
 
 ## 15. まず見るべきハイパーパラメータ

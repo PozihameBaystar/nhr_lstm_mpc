@@ -1,6 +1,11 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import numpy as np
 from tqdm import tqdm
-from nhr_function import ss_disc_euler_nhr, ss_disc_rk4_nhr, ss_disc_zoh_nhr, make_twist_from_jerk
+from nhr_lstm_mpc.dynamics.unicycle import ss_disc_euler_nhr, ss_disc_rk4_nhr, ss_disc_zoh_nhr, make_twist_from_jerk
 
 if __name__ == "__main__":
 

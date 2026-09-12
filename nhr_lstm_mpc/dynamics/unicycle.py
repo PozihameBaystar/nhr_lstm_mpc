@@ -1,5 +1,5 @@
 import numpy as np
-from utils import exact_div_float
+from nhr_lstm_mpc.utils.numeric import exact_div_float
 
 
 def _to_rng(rng=None):

@@ -1,6 +1,6 @@
 import torch
 
-from history_mlp_model import HistoryMLPModel
+from nhr_lstm_mpc.models.history_mlp import HistoryMLPModel
 
 
 class HistoryPredictor:

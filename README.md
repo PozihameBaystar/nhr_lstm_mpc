@@ -101,72 +101,59 @@ u_traj.shape == (T, 2)
 
 ```text
 nhr_lstm_mpc/
-├── data/                    # 学習用 CSV
-├── track_data/              # 参照軌道 CSV
-├── checkpoints/             # 学習済みモデル
-├── simulation_logs/         # 閉ループ結果・summary
-├── acados_generated/        # acados 生成物
+├── nhr_lstm_mpc/           # 再利用可能なパッケージ本体
+│   ├── dynamics/ data/ models/ predictors/
+│   ├── control/ reference/ simulation/ utils/
+├── scripts/                # 学習・評価・実験の実行入口
+├── notebooks/              # 調査・可視化用 notebook
+├── data/                   # 学習用 CSV
+├── track_data/             # 参照軌道 CSV
+├── checkpoints/            # 学習済みモデル
+├── simulation_logs/        # 閉ループ結果・summary
+├── acados_generated/       # acados 生成物
+├── pyproject.toml
 ├── CHEATSHEET.md
 ├── CODING_VOCAB.md
-├── README.md
-├── acados_mpc.py
-├── build_track_data.py
-├── check_history_rollout.py
-├── check_lstm_rollout.py
-├── compare_control_sim.py
-├── control_simulation.py
-├── history_mlp_model.py
-├── history_predictor.py
-├── learned_acados_mpc.py
-├── learned_control_utils.py
-├── learned_dynamics_wrappers.py
-├── learned_mppi.py
-├── learning_utils.py
-├── lstm_model.py
-├── lstm_predictor.py
-├── make_and_save_data.py
-├── make_and_save_data_sincos.py
-├── mppi_check.ipynb
-├── nhr_dataset.py
-├── nhr_function.py
-├── reference_manager.py
-├── run_acados_sim.py
-├── track_builder.py
-├── train_history_mlp.py
-└── train_lstm.py
+└── README.md
+```
+
+パッケージはルート直下にあるため、リポジトリのルートからモジュールとして実行できます。
+
+```bash
+python3 -m scripts.train_lstm
 ```
 
 ## ファイルごとの役割
 
 ### 1. 真のダイナミクスと参照軌道
 
-- [nhr_function.py](./nhr_function.py)
+- [unicycle.py](./nhr_lstm_mpc/dynamics/unicycle.py)
   非ホロノミックロボットの離散時間状態遷移関数です。
   `Euler`, `RK4`, `ZOH`, `sincos` 版が入っています。
   データ生成用の入力列生成関数もここにあります。
 
-- [track_builder.py](./track_builder.py)
+- [track_builder.py](./nhr_lstm_mpc/reference/track_builder.py)
   直線、円弧、クロソイドをつないでトラックを作るビルダです。
   数値配列生成と CasADi 関数生成の両方を持ちます。
 
-- [build_track_data.py](./build_track_data.py)
+- [build_track_data.py](./scripts/build_track_data.py)
   `TrackBuilder` を使って参照軌道を `track_data/track_data.csv` に保存するスクリプトです。
 
-- [reference_manager.py](./reference_manager.py)
+- [reference_manager.py](./nhr_lstm_mpc/reference/reference_manager.py)
   参照軌道 CSV を読み込み、
   `x_ref_window`, `u_ref_window` を切り出すクラスです。
   `time_scroll` と `nearest_waypoint` の参照進行を支えます。
 
 ### 2. データ生成とデータセット
 
-- [make_and_save_data.py](./make_and_save_data.py)
+- [make_and_save_data.py](./scripts/make_and_save_data.py)
   `x, y, theta` 形式のデータ生成スクリプトです。
 
-- [make_and_save_data_sincos.py](./make_and_save_data_sincos.py)
+- [make_and_save_data_sincos.py](./scripts/make_and_save_data_sincos.py)
   主力のデータ生成スクリプトです。
   `x, y, c, s` 形式で 1-step 遷移データを作ります。
 
-- [nhr_dataset.py](./nhr_dataset.py)
+- [datasets.py](./nhr_lstm_mpc/data/datasets.py)
   CSV を読み込み、
   trajectory 復元、rollout 用 dataset 化、warm-up dataset 化を行います。
   `HistoryWindowDataset` と `LSTMWarmupDataset` が重要です。
@@ -177,61 +164,61 @@ nhr_lstm_mpc/
 
 ### 3. learned dynamics モデル
 
-- [history_mlp_model.py](./history_mlp_model.py)
+- [history_mlp.py](./nhr_lstm_mpc/models/history_mlp.py)
   有限履歴ベースの MLP ダイナミクスモデルです。
   過去の `(cos(theta), sin(theta), u)` を特徴量として使い、
   残差 `delta_x` を予測します。
 
-- [lstm_model.py](./lstm_model.py)
+- [lstm.py](./nhr_lstm_mpc/models/lstm.py)
   LSTM ベースのダイナミクスモデルです。
   warm-up によって hidden state を初期化し、その後 rollout します。
   `delta_x` を予測し、`c, s` の単位円への投影も行います。
 
-- [history_predictor.py](./history_predictor.py)
+- [history.py](./nhr_lstm_mpc/predictors/history.py)
   History MLP checkpoint を読み込み、`numpy` ベースの推論 API を提供します。
 
-- [lstm_predictor.py](./lstm_predictor.py)
+- [lstm.py](./nhr_lstm_mpc/predictors/lstm.py)
   LSTM checkpoint を読み込み、warm-up を含む推論 API を提供します。
 
 ### 4. 学習スクリプト
 
-- [train_history_mlp.py](./train_history_mlp.py)
+- [train_history_mlp.py](./scripts/train_history_mlp.py)
   History MLP の学習スクリプトです。
   rollout loss と circle loss を使います。
 
-- [train_lstm.py](./train_lstm.py)
+- [train_lstm.py](./scripts/train_lstm.py)
   LSTM ダイナミクスの学習スクリプトです。
   state loss, delta loss, heading loss, circle loss を組み合わせています。
 
-- [check_history_rollout.py](./check_history_rollout.py)
+- [check_history_rollout.py](./scripts/check_history_rollout.py)
   History MLP の open-loop rollout 評価です。
 
-- [check_lstm_rollout.py](./check_lstm_rollout.py)
+- [check_lstm_rollout.py](./scripts/check_lstm_rollout.py)
   LSTM の open-loop rollout 評価です。
 
 ### 5. learned controller への接続
 
-- [learned_dynamics_wrappers.py](./learned_dynamics_wrappers.py)
+- [learned_dynamics_wrappers.py](./nhr_lstm_mpc/control/learned_dynamics_wrappers.py)
   learned model を controller が扱える augmented dynamics に変換します。
 
   - History MLP: 過去状態・過去入力をまとめた `z`
   - LSTM: 現在状態 + hidden state + cell state の `z`
 
-- [learned_control_utils.py](./learned_control_utils.py)
+- [control.py](./nhr_lstm_mpc/utils/control.py)
   履歴抽出、warm-up シーケンス構成、augmented state 構築、
   結果 summary 計算、`npz` 保存などの共通関数です。
 
 ### 6. controller 実装
 
-- [acados_mpc.py](./acados_mpc.py)
+- [acados_mpc.py](./nhr_lstm_mpc/control/acados_mpc.py)
   厳密モデル版の acados MPC です。
   `ERK` 積分、`NONLINEAR_LS` cost、`SQP` / `SQP_RTI` を使えます。
 
-- [learned_acados_mpc.py](./learned_acados_mpc.py)
+- [learned_acados_mpc.py](./nhr_lstm_mpc/control/learned_acados_mpc.py)
   learned dynamics を `l4casadi` 経由で acados に接続する MPC です。
   learned model は離散写像として扱われます。
 
-- [learned_mppi.py](./learned_mppi.py)
+- [learned_mppi.py](./nhr_lstm_mpc/control/learned_mppi.py)
   MPPI controller 群です。
 
   - `BaselineMPPIController`
@@ -245,15 +232,15 @@ nhr_lstm_mpc/
 
 ### 7. 閉ループ比較と可視化
 
-- [control_simulation.py](./control_simulation.py)
+- [closed_loop.py](./nhr_lstm_mpc/simulation/closed_loop.py)
   個別 controller の閉ループシミュレーション関数群です。
   `run_*_sim()` がここにまとまっています。
 
-- [compare_control_sim.py](./compare_control_sim.py)
+- [compare_control_sim.py](./scripts/compare_control_sim.py)
   複数 controller を同条件で実行し、
   summary 図、XY 図、GIF、JSON summary を保存する比較スクリプトです。
 
-- [run_acados_sim.py](./run_acados_sim.py)
+- [run_acados_sim.py](./scripts/run_acados_sim.py)
   acados 系 controller の単独実行用スクリプトです。
 
 - [mppi_check.ipynb](./mppi_check.ipynb)
@@ -287,38 +274,38 @@ learned dynamics は、可能な限り絶対座標 `(x, y)` に依存しない�
 ### 1. 学習データ生成
 
 ```bash
-python3 make_and_save_data_sincos.py
+python3 scripts/make_and_save_data_sincos.py
 ```
 
 ### 2. History MLP 学習
 
 ```bash
-python3 train_history_mlp.py
+python3 scripts/train_history_mlp.py
 ```
 
 ### 3. LSTM 学習
 
 ```bash
-python3 train_lstm.py
+python3 scripts/train_lstm.py
 ```
 
 ### 4. open-loop rollout 評価
 
 ```bash
-python3 check_history_rollout.py
-python3 check_lstm_rollout.py
+python3 scripts/check_history_rollout.py
+python3 scripts/check_lstm_rollout.py
 ```
 
 ### 5. 参照軌道生成
 
 ```bash
-python3 build_track_data.py
+python3 scripts/build_track_data.py
 ```
 
 ### 6. controller 比較
 
 ```bash
-python3 compare_control_sim.py \
+python3 scripts/compare_control_sim.py \
   --controllers baseline_acados baseline_mppi history_mlp_mppi lstm_mppi
 ```
 
@@ -326,20 +313,20 @@ python3 compare_control_sim.py \
 
 ```bash
 # naive MPPI
-python3 compare_control_sim.py --controllers baseline_mppi --mppi_gamma 0.0
+python3 scripts/compare_control_sim.py --controllers baseline_mppi --mppi_gamma 0.0
 
 # theory MPPI
-python3 compare_control_sim.py --controllers baseline_mppi --mppi_gamma 1.0
+python3 scripts/compare_control_sim.py --controllers baseline_mppi --mppi_gamma 1.0
 ```
 
 ### 8. acados solver の切り替え
 
 ```bash
-python3 compare_control_sim.py \
+python3 scripts/compare_control_sim.py \
   --controllers baseline_acados history_mlp_acados lstm_acados \
   --acados_nlp_solver_type SQP
 
-python3 compare_control_sim.py \
+python3 scripts/compare_control_sim.py \
   --controllers baseline_acados history_mlp_acados lstm_acados \
   --acados_nlp_solver_type SQP_RTI
 ```

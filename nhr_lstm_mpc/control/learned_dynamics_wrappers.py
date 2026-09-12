@@ -1,8 +1,8 @@
 import torch
 import torch.nn as nn
 
-from history_mlp_model import HistoryMLPModel
-from lstm_model import LSTMDynamicsModel
+from nhr_lstm_mpc.models.history_mlp import HistoryMLPModel
+from nhr_lstm_mpc.models.lstm import LSTMDynamicsModel
 
 
 class HistoryAugmentedDynamics(nn.Module):

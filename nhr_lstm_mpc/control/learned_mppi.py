@@ -3,8 +3,8 @@ import time
 import numpy as np
 import torch
 
-from history_predictor import HistoryPredictor
-from lstm_predictor import LSTMPredictor
+from nhr_lstm_mpc.predictors.history import HistoryPredictor
+from nhr_lstm_mpc.predictors.lstm import LSTMPredictor
 
 
 def _quadratic_stage_cost(error, weight):

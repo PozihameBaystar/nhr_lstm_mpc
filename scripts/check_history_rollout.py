@@ -1,12 +1,17 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import argparse
 import os
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from history_predictor import HistoryPredictor
-from nhr_dataset import load_sincos_trajectories
-from nhr_function import ss_disc_sincos_nhr
+from nhr_lstm_mpc.predictors.history import HistoryPredictor
+from nhr_lstm_mpc.data.datasets import load_sincos_trajectories
+from nhr_lstm_mpc.dynamics.unicycle import ss_disc_sincos_nhr
 
 
 def build_parser():

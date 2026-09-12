@@ -1,11 +1,16 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import os
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from acados_mpc import AcadosNHRMPC
-from nhr_function import ss_disc_sincos_nhr
-from reference_manager import ReferenceManager
+from nhr_lstm_mpc.control.acados_mpc import AcadosNHRMPC
+from nhr_lstm_mpc.dynamics.unicycle import ss_disc_sincos_nhr
+from nhr_lstm_mpc.reference.reference_manager import ReferenceManager
 
 
 def resolve_reference_index(ref_manager, step_index, x_current, reference_mode, prev_ref_index, reference_search_window):

@@ -1,3 +1,8 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import argparse
 import os
 
@@ -6,9 +11,9 @@ import torch.nn.functional as F
 import torch.optim as optim
 from torch.utils.data import DataLoader
 
-from learning_utils import batch_to_device, compute_delta_std, compute_state_input_normalizers, compute_xy_rmse, set_seed, split_trajectories
-from lstm_model import LSTMDynamicsModel
-from nhr_dataset import LSTMWarmupDataset, load_sincos_trajectories
+from nhr_lstm_mpc.utils.learning import batch_to_device, compute_delta_std, compute_state_input_normalizers, compute_xy_rmse, set_seed, split_trajectories
+from nhr_lstm_mpc.models.lstm import LSTMDynamicsModel
+from nhr_lstm_mpc.data.datasets import LSTMWarmupDataset, load_sincos_trajectories
 
 
 def build_parser():

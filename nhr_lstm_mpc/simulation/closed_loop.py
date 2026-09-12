@@ -4,10 +4,10 @@ import time
 import numpy as np
 from tqdm import tqdm
 
-from acados_mpc import AcadosNHRMPC
-from history_predictor import HistoryPredictor
-from learned_acados_mpc import AcadosLearnedMPC
-from learned_control_utils import (
+from nhr_lstm_mpc.control.acados_mpc import AcadosNHRMPC
+from nhr_lstm_mpc.predictors.history import HistoryPredictor
+from nhr_lstm_mpc.control.learned_acados_mpc import AcadosLearnedMPC
+from nhr_lstm_mpc.utils.control import (
     build_history_augmented_state,
     build_lstm_augmented_state,
     extract_history_sequences,
@@ -15,11 +15,11 @@ from learned_control_utils import (
     save_closed_loop_result,
     summarize_closed_loop,
 )
-from learned_dynamics_wrappers import HistoryAugmentedDynamics, LSTMAugmentedDynamics
-from learned_mppi import BaselineMPPIController, HistoryMPPIController, LSTMMPPIController
-from lstm_predictor import LSTMPredictor
-from nhr_function import ss_disc_sincos_nhr
-from reference_manager import ReferenceManager
+from nhr_lstm_mpc.control.learned_dynamics_wrappers import HistoryAugmentedDynamics, LSTMAugmentedDynamics
+from nhr_lstm_mpc.control.learned_mppi import BaselineMPPIController, HistoryMPPIController, LSTMMPPIController
+from nhr_lstm_mpc.predictors.lstm import LSTMPredictor
+from nhr_lstm_mpc.dynamics.unicycle import ss_disc_sincos_nhr
+from nhr_lstm_mpc.reference.reference_manager import ReferenceManager
 
 
 DEFAULT_Q = np.diag([20.0, 20.0, 5.0, 5.0])

@@ -1,10 +1,15 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import argparse
 import os
 
 import numpy as np
 from tqdm import tqdm
 
-from nhr_function import make_twist_balanced, ss_disc_sincos_nhr
+from nhr_lstm_mpc.dynamics.unicycle import make_twist_balanced, ss_disc_sincos_nhr
 
 
 def build_parser():

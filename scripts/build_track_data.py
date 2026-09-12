@@ -1,9 +1,14 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import os
 
 import matplotlib.pyplot as plt
 import numpy as np
 
-from track_builder import TrackBuilder
+from nhr_lstm_mpc.reference.track_builder import TrackBuilder
 
 
 def main():

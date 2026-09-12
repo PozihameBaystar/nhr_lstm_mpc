@@ -1,6 +1,6 @@
 import torch
 
-from lstm_model import LSTMDynamicsModel
+from nhr_lstm_mpc.models.lstm import LSTMDynamicsModel
 
 
 class LSTMPredictor:

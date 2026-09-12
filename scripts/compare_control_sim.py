@@ -1,3 +1,8 @@
+try:
+    import scripts._bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    import _bootstrap  # noqa: F401
+
 import argparse
 import json
 import os
@@ -7,7 +12,7 @@ import imageio.v2 as imageio
 import matplotlib.pyplot as plt
 import numpy as np
 
-from control_simulation import (
+from nhr_lstm_mpc.simulation.closed_loop import (
     run_baseline_acados_sim,
     run_baseline_mppi_sim,
     run_history_acados_sim,
