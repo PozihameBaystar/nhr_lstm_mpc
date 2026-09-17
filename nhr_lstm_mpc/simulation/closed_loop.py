@@ -16,7 +16,8 @@ from nhr_lstm_mpc.utils.control import (
     summarize_closed_loop,
 )
 from nhr_lstm_mpc.control.learned_dynamics_wrappers import HistoryAugmentedDynamics, LSTMAugmentedDynamics
-from nhr_lstm_mpc.control.learned_mppi import BaselineMPPIController, HistoryMPPIController, LSTMMPPIController
+from nhr_lstm_mpc.control.learned_mppi import BaselineMPPIController, HistoryMPPIController, LSTMMPPIController, TransformerMPPIController
+from nhr_lstm_mpc.predictors.transformer import TransformerPredictor
 from nhr_lstm_mpc.predictors.lstm import LSTMPredictor
 from nhr_lstm_mpc.dynamics.unicycle import ss_disc_sincos_nhr
 from nhr_lstm_mpc.reference.reference_manager import ReferenceManager
@@ -639,4 +640,34 @@ def run_lstm_mppi_sim(
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         save_closed_loop_result(save_path, **result)
 
+    return result
+
+
+def run_transformer_mppi_sim(
+    checkpoint_path="./checkpoints/transformer_model.pth",
+    ref_path="./track_data/track_data.csv", control_dt=0.05, horizon=20,
+    Q=DEFAULT_Q, R=DEFAULT_R, Qf=DEFAULT_QF, u_min=DEFAULT_U_MIN, u_max=DEFAULT_U_MAX,
+    num_samples=None, num_iterations=None, temperature=None, noise_sigma=None,
+    gamma=0.0, seed=0, device="cpu", save_path=None, max_steps=None, num_laps=1,
+    show_progress=False, reference_mode="time_scroll", reference_search_window=80,
+):
+    ref_manager = ReferenceManager(ref_path, dt=control_dt, num_laps=num_laps)
+    controller = TransformerMPPIController(
+        checkpoint_path=checkpoint_path, horizon=horizon, Q=Q, R=R, Qf=Qf,
+        u_min=u_min, u_max=u_max, num_samples=num_samples, num_iterations=num_iterations,
+        temperature=temperature, noise_sigma=noise_sigma, gamma=gamma, seed=seed, device=device,
+    )
+    history_steps = controller.predictor.config["history_steps"]
+    x = get_default_initial_state(ref_manager); state_log=[x.copy()]; input_log=[]
+    ref_index=0; ref_index,_,_,x_ref_init,_=_get_reference_bundle(ref_manager,0,x,horizon,reference_mode,ref_index,reference_search_window)
+    x_log=[x.copy()]; x_ref_log=[x_ref_init]; ref_index_log=[ref_index]; u_log=[]; err_log=[]; status_log=[]; solve_times=[]
+    sim_steps=len(ref_manager)-1 if max_steps is None else min(int(max_steps),len(ref_manager)-1)
+    for k in _step_iterator(sim_steps,"transformer_mppi",show_progress):
+        x_hist,u_hist=extract_history_sequences(state_log,input_log,history_steps,u_dim=2)
+        ref_index,x_ref_window,u_ref_window,_,x_ref_next=_get_reference_bundle(ref_manager,k,x,horizon,reference_mode,ref_index,reference_search_window)
+        sol=controller.solve(x_hist,u_hist,x_ref_window,u_ref_window); u=np.clip(sol["u0"],u_min,u_max); x=ss_disc_sincos_nhr(x,u,control_dt)
+        state_log.append(x.copy()); input_log.append(u.copy()); x_log.append(x.copy()); x_ref_log.append(x_ref_next); ref_index_log.append(ref_index); u_log.append(u.copy()); err_log.append(x[:2]-x_ref_next[:2]); status_log.append(sol["status"]); solve_times.append(sol["solve_time"])
+    result={"name":"transformer_mppi","x_log":np.asarray(x_log),"x_ref_log":np.asarray(x_ref_log),"ref_index_log":np.asarray(ref_index_log),"u_log":np.asarray(u_log),"err_log":np.asarray(err_log),"status_log":np.asarray(status_log),"solve_times":np.asarray(solve_times)}
+    result.update(summarize_closed_loop(result["x_log"],result["x_ref_log"],status_log,solve_times))
+    if save_path is not None: os.makedirs(os.path.dirname(save_path),exist_ok=True); save_closed_loop_result(save_path,**result)
     return result

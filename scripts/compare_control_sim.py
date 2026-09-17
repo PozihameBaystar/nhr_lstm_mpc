@@ -19,6 +19,7 @@ from nhr_lstm_mpc.simulation.closed_loop import (
     run_history_mppi_sim,
     run_lstm_acados_sim,
     run_lstm_mppi_sim,
+    run_transformer_mppi_sim,
 )
 
 
@@ -39,6 +40,7 @@ def build_parser():
     parser.add_argument("--ref_path", type=str, default="./track_data/track_data.csv")
     parser.add_argument("--history_checkpoint", type=str, default="./checkpoints/history_mlp_model.pth")
     parser.add_argument("--lstm_checkpoint", type=str, default="./checkpoints/lstm_model.pth")
+    parser.add_argument("--transformer_checkpoint", type=str, default="./checkpoints/transformer_model.pth")
     parser.add_argument("--control_dt", type=float, default=0.05)
     parser.add_argument("--horizon", type=int, default=20)
     parser.add_argument("--Q_diag", type=float, nargs=4, default=[20.0, 20.0, 10.0, 10.0])
@@ -292,6 +294,7 @@ def build_results(args):
         "history_mlp_mppi",
         "lstm_acados",
         "lstm_mppi",
+        "transformer_mppi",
     }
     invalid = [name for name in args.controllers if name not in valid_controllers]
     if invalid:
@@ -423,6 +426,15 @@ def build_results(args):
             reference_mode=args.reference_mode,
             reference_search_window=args.reference_search_window,
             show_progress=args.show_progress,
+        ),
+        "transformer_mppi": lambda: run_transformer_mppi_sim(
+            checkpoint_path=args.transformer_checkpoint, ref_path=args.ref_path, control_dt=args.control_dt,
+            horizon=args.horizon, Q=Q, R=R, Qf=Qf, num_samples=args.mppi_num_samples,
+            num_iterations=args.mppi_num_iterations, temperature=args.mppi_temperature,
+            noise_sigma=mppi_noise_sigma, gamma=args.mppi_gamma, seed=args.mppi_seed,
+            device=args.mppi_device, save_path=os.path.join(args.save_prefix, "transformer_mppi_comparison.npz"),
+            max_steps=args.max_steps, num_laps=args.num_laps, reference_mode=args.reference_mode,
+            reference_search_window=args.reference_search_window, show_progress=args.show_progress,
         ),
     }
     return [controller_map[name]() for name in args.controllers]

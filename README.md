@@ -1,433 +1,322 @@
 # nhr_lstm_mpc
 
-非ホロノミックなユニサイクル型ロボットを題材に、
+非ホロノミックなユニサイクル型ロボットを対象に、真のダイナミクスからデータを生成し、History MLP・LSTM・Transformerでダイナミクスを学習し、その学習モデルをMPC/MPPIへ組み込む実験用リポジトリです。
 
-- 真の離散ダイナミクスによるデータ生成
-- learned dynamics の学習
-- learned dynamics を使う MPC / MPPI
-- 厳密モデルベースラインとの閉ループ比較
+現在は次のcontrollerを実行できます。
 
-をまとめたリポジトリです。
+- 厳密モデル + acados MPC
+- 厳密モデル + MPPI
+- History MLP + acados MPC / MPPI
+- LSTM + acados MPC / MPPI
+- Transformer + MPPI
 
-主状態は
+Transformerのacados MPC接続は未実装です。
+
+## 状態・入力
 
 ```text
 x = [x, y, cos(theta), sin(theta)]
 u = [v, omega]
 ```
 
-です。角度を `theta` ではなく `cos(theta), sin(theta)` で持つことで、
-角度ラップの不連続を避けています。
-
-理論や用語まで含めた詳しい解説は次を参照してください。
-
-- [CHEATSHEET.md](./CHEATSHEET.md)
-- [CODING_VOCAB.md](./CODING_VOCAB.md)
-
-## リポジトリの目的
-
-この repo は、単に 1 個の controller を動かすだけではなく、
-「学習モデルを制御に載せる一連の流れ」をコードとして切り分けて持つことを目的にしています。
-
-具体的には次を比較できます。
-
-- 厳密モデル + acados MPC
-- 厳密モデル + MPPI
-- History MLP learned dynamics + acados MPC
-- History MLP learned dynamics + MPPI
-- LSTM learned dynamics + acados MPC
-- LSTM learned dynamics + MPPI
-
-## 実装の全体像
-
-全体の流れは次です。
-
-```text
-真のダイナミクス
-  -> 学習データ生成
-  -> 系列データセット化
-  -> learned dynamics 学習
-  -> predictor / wrapper 化
-  -> MPC / MPPI に接続
-  -> 閉ループ比較
-  -> npz / json / png / gif 保存
-```
-
-## 主要な状態・データ形式
-
-### 状態と入力
-
-```python
-x.shape == (4,)   # [x, y, c, s]
-u.shape == (2,)   # [v, omega]
-```
-
-### 1-step 学習データ
-
-```python
-[x, y, c, s, v, omega, x_next, y_next, c_next, s_next]
-```
-
-### 軌道データ
+角度を`cos(theta), sin(theta)`で持つことで、`pi`と`-pi`の角度ラップによる不連続を避けています。
 
 ```python
 x_traj.shape == (T + 1, 4)
 u_traj.shape == (T, 2)
 ```
 
-### 閉ループログ
+学習CSVの各行は次の形式です。
 
-各シミュレーション関数は概ね次のキーを持つ `dict` を返します。
-
-```python
-{
-    "name": ...,
-    "x_log": ...,
-    "x_ref_log": ...,
-    "ref_index_log": ...,
-    "u_log": ...,
-    "err_log": ...,
-    "status_log": ...,
-    "solve_times": ...,
-    "rmse_xy": ...,
-    "success_ratio": ...,
-    "mean_solve_time": ...,
-}
+```text
+x, y, c, s, v, omega, x_next, y_next, c_next, s_next
 ```
 
-この形式のまま `npz` に保存し、あとから図や GIF を再生成できる構成になっています。
+## 全体の流れ
+
+```text
+真のユニサイクルダイナミクス
+  -> 学習データ生成
+  -> 系列データセット化
+  -> learned dynamics学習
+  -> checkpoint保存
+  -> predictor / augmented dynamics化
+  -> acados MPCまたはMPPIへ接続
+  -> 真のダイナミクスをplantとした閉ループシミュレーション
+  -> npz / json / png / gif保存
+```
+
+controller内部の予測には厳密モデルまたは学習モデルを使いますが、閉ループのplant更新には真の離散ダイナミクスを使います。
 
 ## ディレクトリ構成
 
 ```text
 nhr_lstm_mpc/
-├── nhr_lstm_mpc/           # 再利用可能なパッケージ本体
-│   ├── dynamics/ data/ models/ predictors/
-│   ├── control/ reference/ simulation/ utils/
-├── scripts/                # 学習・評価・実験の実行入口
-├── notebooks/              # 調査・可視化用 notebook
-├── data/                   # 学習用 CSV
-├── track_data/             # 参照軌道 CSV
-├── checkpoints/            # 学習済みモデル
-├── simulation_logs/        # 閉ループ結果・summary
-├── acados_generated/       # acados 生成物
+├── nhr_lstm_mpc/                 # 再利用するPythonパッケージ本体
+│   ├── dynamics/                 # 真のダイナミクス
+│   ├── data/                     # Datasetと軌道復元
+│   ├── models/                   # History MLP / LSTM / Transformer
+│   ├── predictors/               # checkpoint読込と推論API
+│   ├── control/                  # acados MPC / learned MPC / MPPI
+│   ├── reference/                # 参照軌道生成・管理
+│   ├── simulation/               # 閉ループシミュレーション
+│   └── utils/                    # 共通処理
+├── scripts/                      # データ生成・学習・評価・比較の入口
+├── notebooks/                    # 調査・可視化用Notebook
+├── data/                         # 学習データCSV
+├── track_data/                   # 参照軌道CSV
+├── checkpoints/                  # 学習済みcheckpoint
+├── simulation_logs/              # 閉ループ結果と可視化
+├── acados_generated/             # acados / L4CasADi生成物
 ├── pyproject.toml
 ├── CHEATSHEET.md
-├── CODING_VOCAB.md
-└── README.md
+└── CODING_VOCAB.md
 ```
 
-パッケージはルート直下にあるため、リポジトリのルートからモジュールとして実行できます。
+パッケージ本体はルート直下にあります。リポジトリのルートから、モジュール形式で実行できます。
 
 ```bash
 python3 -m scripts.train_lstm
 ```
 
-## ファイルごとの役割
-
-### 1. 真のダイナミクスと参照軌道
-
-- [unicycle.py](./nhr_lstm_mpc/dynamics/unicycle.py)
-  非ホロノミックロボットの離散時間状態遷移関数です。
-  `Euler`, `RK4`, `ZOH`, `sincos` 版が入っています。
-  データ生成用の入力列生成関数もここにあります。
-
-- [track_builder.py](./nhr_lstm_mpc/reference/track_builder.py)
-  直線、円弧、クロソイドをつないでトラックを作るビルダです。
-  数値配列生成と CasADi 関数生成の両方を持ちます。
-
-- [build_track_data.py](./scripts/build_track_data.py)
-  `TrackBuilder` を使って参照軌道を `track_data/track_data.csv` に保存するスクリプトです。
-
-- [reference_manager.py](./nhr_lstm_mpc/reference/reference_manager.py)
-  参照軌道 CSV を読み込み、
-  `x_ref_window`, `u_ref_window` を切り出すクラスです。
-  `time_scroll` と `nearest_waypoint` の参照進行を支えます。
-
-### 2. データ生成とデータセット
-
-- [make_and_save_data.py](./scripts/make_and_save_data.py)
-  `x, y, theta` 形式のデータ生成スクリプトです。
-
-- [make_and_save_data_sincos.py](./scripts/make_and_save_data_sincos.py)
-  主力のデータ生成スクリプトです。
-  `x, y, c, s` 形式で 1-step 遷移データを作ります。
-
-- [datasets.py](./nhr_lstm_mpc/data/datasets.py)
-  CSV を読み込み、
-  trajectory 復元、rollout 用 dataset 化、warm-up dataset 化を行います。
-  `HistoryWindowDataset` と `LSTMWarmupDataset` が重要です。
-
-- [learning_utils.py](./learning_utils.py)
-  seed 固定、train/val 分割、正規化量計算、batch の device 転送など、
-  学習スクリプト共通の補助関数をまとめています。
-
-### 3. learned dynamics モデル
-
-- [history_mlp.py](./nhr_lstm_mpc/models/history_mlp.py)
-  有限履歴ベースの MLP ダイナミクスモデルです。
-  過去の `(cos(theta), sin(theta), u)` を特徴量として使い、
-  残差 `delta_x` を予測します。
-
-- [lstm.py](./nhr_lstm_mpc/models/lstm.py)
-  LSTM ベースのダイナミクスモデルです。
-  warm-up によって hidden state を初期化し、その後 rollout します。
-  `delta_x` を予測し、`c, s` の単位円への投影も行います。
-
-- [history.py](./nhr_lstm_mpc/predictors/history.py)
-  History MLP checkpoint を読み込み、`numpy` ベースの推論 API を提供します。
-
-- [lstm.py](./nhr_lstm_mpc/predictors/lstm.py)
-  LSTM checkpoint を読み込み、warm-up を含む推論 API を提供します。
-
-### 4. 学習スクリプト
-
-- [train_history_mlp.py](./scripts/train_history_mlp.py)
-  History MLP の学習スクリプトです。
-  rollout loss と circle loss を使います。
-
-- [train_lstm.py](./scripts/train_lstm.py)
-  LSTM ダイナミクスの学習スクリプトです。
-  state loss, delta loss, heading loss, circle loss を組み合わせています。
-
-- [check_history_rollout.py](./scripts/check_history_rollout.py)
-  History MLP の open-loop rollout 評価です。
-
-- [check_lstm_rollout.py](./scripts/check_lstm_rollout.py)
-  LSTM の open-loop rollout 評価です。
-
-### 5. learned controller への接続
-
-- [learned_dynamics_wrappers.py](./nhr_lstm_mpc/control/learned_dynamics_wrappers.py)
-  learned model を controller が扱える augmented dynamics に変換します。
-
-  - History MLP: 過去状態・過去入力をまとめた `z`
-  - LSTM: 現在状態 + hidden state + cell state の `z`
-
-- [control.py](./nhr_lstm_mpc/utils/control.py)
-  履歴抽出、warm-up シーケンス構成、augmented state 構築、
-  結果 summary 計算、`npz` 保存などの共通関数です。
-
-### 6. controller 実装
-
-- [acados_mpc.py](./nhr_lstm_mpc/control/acados_mpc.py)
-  厳密モデル版の acados MPC です。
-  `ERK` 積分、`NONLINEAR_LS` cost、`SQP` / `SQP_RTI` を使えます。
-
-- [learned_acados_mpc.py](./nhr_lstm_mpc/control/learned_acados_mpc.py)
-  learned dynamics を `l4casadi` 経由で acados に接続する MPC です。
-  learned model は離散写像として扱われます。
-
-- [learned_mppi.py](./nhr_lstm_mpc/control/learned_mppi.py)
-  MPPI controller 群です。
-
-  - `BaselineMPPIController`
-  - `HistoryMPPIController`
-  - `LSTMMPPIController`
-
-  現在は mode を `gamma` で切り替えます。
-
-  - `gamma=0.0`: naive MPPI
-  - `gamma=1.0`: theory / Williams MPPI
-
-### 7. 閉ループ比較と可視化
-
-- [closed_loop.py](./nhr_lstm_mpc/simulation/closed_loop.py)
-  個別 controller の閉ループシミュレーション関数群です。
-  `run_*_sim()` がここにまとまっています。
-
-- [compare_control_sim.py](./scripts/compare_control_sim.py)
-  複数 controller を同条件で実行し、
-  summary 図、XY 図、GIF、JSON summary を保存する比較スクリプトです。
-
-- [run_acados_sim.py](./scripts/run_acados_sim.py)
-  acados 系 controller の単独実行用スクリプトです。
-
-- [mppi_check.ipynb](./mppi_check.ipynb)
-  MPPI 実装の検証・切り分け用ノートブックです。
-
-## 実装上のポイント
-
-### 1. 位置不変性
-
-learned dynamics は、可能な限り絶対座標 `(x, y)` に依存しないように作っています。
-ユニサイクルの理想ダイナミクスは位置ではなく向きと入力に依存するためです。
-
-### 2. 残差予測
-
-学習モデルは絶対状態 `x_next` を直接出すのではなく、
-`delta_x = x_next - x_curr` を予測する設計です。
-
-### 3. `cos(theta), sin(theta)` 表現
-
-`theta` 直接表現の角度ラップ問題を避けるため、
-主な学習・制御コードは `c, s` を使います。
-
-### 4. raw log と media の分離
-
-シミュレーション本体はまず `npz` を保存し、
-図や GIF はそのログから派生的に作る構成です。
-これにより、可視化の修正だけなら controller の再実行が不要です。
-
-## 典型的なワークフロー
-
-### 1. 学習データ生成
-
-```bash
-python3 scripts/make_and_save_data_sincos.py
-```
-
-### 2. History MLP 学習
-
-```bash
-python3 scripts/train_history_mlp.py
-```
-
-### 3. LSTM 学習
+各スクリプトには直接実行用bootstrapもあるため、次の形式にも対応しています。
 
 ```bash
 python3 scripts/train_lstm.py
 ```
 
-### 4. open-loop rollout 評価
+## 主要ファイル
 
-```bash
-python3 scripts/check_history_rollout.py
-python3 scripts/check_lstm_rollout.py
+### ダイナミクス・データ・モデル
+
+- [`nhr_lstm_mpc/dynamics/unicycle.py`](./nhr_lstm_mpc/dynamics/unicycle.py): Euler、RK4、ZOH、sin/cos状態の離散ダイナミクスと入力系列生成
+- [`nhr_lstm_mpc/data/datasets.py`](./nhr_lstm_mpc/data/datasets.py): CSV読込、軌道復元、rollout/warm-up dataset
+- [`nhr_lstm_mpc/models/history_mlp.py`](./nhr_lstm_mpc/models/history_mlp.py): 有限履歴を平坦化して使う残差MLP
+- [`nhr_lstm_mpc/models/lstm.py`](./nhr_lstm_mpc/models/lstm.py): warm-upでrecurrent stateを初期化するLSTMダイナミクス
+- [`nhr_lstm_mpc/models/transformer.py`](./nhr_lstm_mpc/models/transformer.py): 姿勢・入力履歴をtoken化するTransformer Encoder
+- [`nhr_lstm_mpc/predictors/`](./nhr_lstm_mpc/predictors): 各checkpointのNumPy推論ラッパ
+
+3モデルとも残差`delta_x`を予測し、現在状態へ加算します。LSTMとTransformerは予測後の`cos(theta), sin(theta)`を単位円へ投影します。
+
+### 制御・シミュレーション
+
+- [`nhr_lstm_mpc/control/acados_mpc.py`](./nhr_lstm_mpc/control/acados_mpc.py): 厳密モデル版acados MPC
+- [`nhr_lstm_mpc/control/learned_acados_mpc.py`](./nhr_lstm_mpc/control/learned_acados_mpc.py): L4CasADi経由のlearned dynamics MPC
+- [`nhr_lstm_mpc/control/learned_dynamics_wrappers.py`](./nhr_lstm_mpc/control/learned_dynamics_wrappers.py): History MLP/LSTMを拡張状態の離散系へ変換
+- [`nhr_lstm_mpc/control/learned_mppi.py`](./nhr_lstm_mpc/control/learned_mppi.py): 厳密モデル・History MLP・LSTM・Transformer用MPPI
+- [`nhr_lstm_mpc/simulation/closed_loop.py`](./nhr_lstm_mpc/simulation/closed_loop.py): controllerごとの閉ループ実行関数
+- [`scripts/compare_control_sim.py`](./scripts/compare_control_sim.py): controller比較、集計、図・GIF保存
+
+## 必要な環境
+
+`pyproject.toml`には基本的なPython依存を記載しています。
+
+```text
+Python >= 3.10
+NumPy / pandas / PyTorch / Matplotlib / tqdm
 ```
 
-### 5. 参照軌道生成
+比較スクリプトのGIF生成には`imageio`も必要です。
+
+acados系controllerには、Python依存とは別にCasADi、acados、`acados_template`が必要です。learned acados MPCではさらにL4CasADiとC/C++ビルド環境が必要です。これらが利用できない場合でも、MPPI系controllerはPyTorchで実行できます。
+
+## 学習
+
+コマンドはリポジトリのルートで実行します。
+
+### データ生成
 
 ```bash
-python3 scripts/build_track_data.py
+python3 -m scripts.make_and_save_data_sincos
 ```
 
-### 6. controller 比較
+デフォルトでは`data/nhr_sincos_dataset.csv`へ保存します。
+
+### History MLP
 
 ```bash
-python3 scripts/compare_control_sim.py \
-  --controllers baseline_acados baseline_mppi history_mlp_mppi lstm_mppi
+python3 -m scripts.train_history_mlp
 ```
 
-### 7. MPPI mode の切り替え
+保存先は`checkpoints/history_mlp_model.pth`です。
+
+### LSTM
 
 ```bash
-# naive MPPI
-python3 scripts/compare_control_sim.py --controllers baseline_mppi --mppi_gamma 0.0
-
-# theory MPPI
-python3 scripts/compare_control_sim.py --controllers baseline_mppi --mppi_gamma 1.0
+python3 -m scripts.train_lstm
 ```
 
-### 8. acados solver の切り替え
+保存先は`checkpoints/lstm_model.pth`です。
+
+### Transformer
 
 ```bash
-python3 scripts/compare_control_sim.py \
-  --controllers baseline_acados history_mlp_acados lstm_acados \
-  --acados_nlp_solver_type SQP
-
-python3 scripts/compare_control_sim.py \
-  --controllers baseline_acados history_mlp_acados lstm_acados \
-  --acados_nlp_solver_type SQP_RTI
+python3 -m scripts.train_transformer \
+  --csv_file ./data/nhr_sincos_dataset.csv \
+  --save_path ./checkpoints/transformer_model.pth \
+  --max_epochs 100
 ```
 
-`--use_reference_input` は acados 系 controller の入力目標 `u_ref` を
-cost に入れるためのオプションです。
-現在の MPPI 実装ではこのフラグは使いません。
+現在保存されているTransformer checkpoint:
 
-## 参照の与え方
+```text
+history_steps   = 5
+d_model         = 128
+nhead           = 4
+num_layers      = 2
+dim_feedforward = 256
+dropout         = 0.0
+best_val        = 1.2078845e-06
+```
 
-現在の比較コードでは、参照進行を 2 つの mode から選べます。
+Transformerのrollout学習は予測ステップごとにEncoderを再評価するため、CPUでは時間がかかります。CUDAが利用できる場合、学習スクリプトは自動的にGPUを使用します。
 
-- `time_scroll`
-  時刻 `k` に応じて参照 index を機械的に進めます。
+## Open-loop rollout評価
 
-- `nearest_waypoint`
-  前回 index より後ろへ戻らない前提で、前方局所窓の中から最も近い waypoint を選びます。
+History MLPとLSTMには評価スクリプトがあります。
 
-`reference_search_window` はこの前方探索窓の大きさです。
+```bash
+python3 -m scripts.check_history_rollout
+python3 -m scripts.check_lstm_rollout
+```
 
-## MPPI の現在仕様
+Transformer専用の評価スクリプトは現在未実装ですが、`TransformerPredictor.predict_rollout()`は利用できます。
 
-[learned_mppi.py](./learned_mppi.py) は、以前の混合サンプリングや colored noise 依存を整理し、
-現在は notebook 寄りのシンプルな 2 mode 構成です。
+## 閉ループシミュレーション
 
-### `gamma=0.0`
+### デフォルト比較
 
-naive MPPI です。
+```bash
+python3 -m scripts.compare_control_sim
+```
 
-- 状態追従 cost
-- 入力 effort cost `u^T R u`
-- terminal cost
+デフォルトでは次を実行します。Transformerは明示指定した場合のみ実行されます。
 
-を使います。
+```text
+baseline_acados
+baseline_mppi
+history_mlp_acados
+history_mlp_mppi
+lstm_acados
+lstm_mppi
+```
 
-### `gamma=1.0`
+### Transformer + naive MPPIを1周
 
-theory / Williams MPPI です。
+`--max_steps`を指定しなければ、デフォルトの`--num_laps 1`により1周します。
 
-- state-only cost
-- nominal input に対する cross term `u_nom^T Sigma^{-1} epsilon`
+```bash
+python3 -m scripts.compare_control_sim \
+  --controllers transformer_mppi \
+  --transformer_checkpoint ./checkpoints/transformer_model.pth \
+  --mppi_gamma 0.0 \
+  --save_prefix ./simulation_logs/transformer_mppi \
+  --summary_path ./simulation_logs/transformer_mppi/summary.json
+```
 
-を使います。
+短い動作確認では`--max_steps`を付けます。
 
-## 主な出力
+```bash
+python3 -m scripts.compare_control_sim \
+  --controllers transformer_mppi \
+  --max_steps 20 \
+  --show_progress
+```
 
-### 学習
+参照進行は次の2方式です。
 
-- `checkpoints/*.pth`
+```text
+--reference_mode time_scroll
+--reference_mode nearest_waypoint
+```
 
-### 閉ループ比較
+## MPPIの2モード
 
-- `simulation_logs/*_comparison.npz`
-- `simulation_logs/control_comparison_summary.json`
-- `simulation_logs/control_comparison_summary.png`
-- `simulation_logs/control_tracking_xy.png`
-- `simulation_logs/control_tracking.gif`
+`--mppi_gamma`は連続的な混合係数ではなく、現在はアルゴリズムモードの選択に使います。
 
-### 個別 controller のメディア
+### Naiveモード
 
-必要に応じて controller ごとの `png` / `gif` も保存できます。
+```bash
+--mppi_gamma 0.0
+```
 
-## 依存ライブラリ
+追従コストと通常の入力コストからサンプル重みを計算し、clip後の入力変化を重み付き平均します。デフォルトはこちらです。
 
-この repo で主に使うライブラリは次です。
+### Williamsモード
 
-- `numpy`
-- `pandas`
-- `torch`
-- `matplotlib`
-- `imageio`
-- `tqdm`
-- `casadi`
-- `acados_template`
-- `l4casadi`
+```bash
+--mppi_gamma 1.0
+```
 
-注意点:
+加法Gaussian制御ノイズを仮定し、`R_theory = lambda * Sigma^(-1)`として、サンプル入力コストとimportance-samplingのcross termを含めます。
 
-- learned MPPI だけなら `torch` が主です
-- acados 系 controller を使うには `casadi`, `acados_template`, `l4casadi` が必要です
+ただし、入力上下限制約のためにサンプルをhard clipしています。この場合、サンプリング分布は制約なしGaussian MPPIの導出とは完全には一致しません。現在のWilliamsモードは「標準的なWilliams型MPPIを有界入力へ実用的に適用したもの」と位置づけます。
 
-## この repo を読む順番
+Transformer + Williamsモードを1周実行する例:
 
-初見で追うなら次の順番が分かりやすいです。
+```bash
+python3 -m scripts.compare_control_sim \
+  --controllers transformer_mppi \
+  --transformer_checkpoint ./checkpoints/transformer_model.pth \
+  --mppi_gamma 1.0 \
+  --save_prefix ./simulation_logs/transformer_mppi_williams \
+  --summary_path ./simulation_logs/transformer_mppi_williams/summary.json
+```
 
-1. [nhr_function.py](./nhr_function.py)
-2. [make_and_save_data_sincos.py](./make_and_save_data_sincos.py)
-3. [nhr_dataset.py](./nhr_dataset.py)
-4. [history_mlp_model.py](./history_mlp_model.py), [lstm_model.py](./lstm_model.py)
-5. [train_history_mlp.py](./train_history_mlp.py), [train_lstm.py](./train_lstm.py)
-6. [history_predictor.py](./history_predictor.py), [lstm_predictor.py](./lstm_predictor.py)
-7. [learned_dynamics_wrappers.py](./learned_dynamics_wrappers.py)
-8. [acados_mpc.py](./acados_mpc.py), [learned_acados_mpc.py](./learned_acados_mpc.py)
-9. [learned_mppi.py](./learned_mppi.py)
-10. [reference_manager.py](./reference_manager.py), [control_simulation.py](./control_simulation.py)
-11. [compare_control_sim.py](./compare_control_sim.py)
+主要オプション:
 
-## 補足
+```text
+--mppi_num_samples
+--mppi_num_iterations
+--mppi_temperature
+--mppi_noise_sigma_v
+--mppi_noise_sigma_omega
+--mppi_seed
+--mppi_device
+```
 
-- 実験運用、保存形式、GIF 作成、ログ設計まで含めた実装メモは [CHEATSHEET.md](./CHEATSHEET.md)
-- 用語辞典は [CODING_VOCAB.md](./CODING_VOCAB.md)
+## 保存済みTransformer実験の参考値
 
-この README は repo の構成説明に絞っています。
-理論の詳細、実装の勘所、理論と実装のズレは上の 2 ファイルに逃がしています。
+現在のsummaryには次の結果があります。Williams側の保存結果は現行のコスト式へ修正する前に生成された可能性があるため、両者とも参考値として扱い、厳密な比較では再実行してください。
+
+| 実験 | XY RMSE | success ratio | 平均計算時間 |
+|---|---:|---:|---:|
+| Transformer + naive MPPI | 0.0231 m | 1.0 | 1.0415 s/step |
+| Transformer + Williams MPPI | 0.3526 m | 1.0 | 0.7222 s/step |
+
+```text
+simulation_logs/transformer_mppi/
+simulation_logs/transformer_mppi_williams/
+```
+
+Williamsモードの追従精度が低いため、`temperature`、`noise_sigma`、サンプル数、入力clip率を含めた診断・調整が必要です。
+
+## 出力
+
+```text
+<save_prefix>/
+├── *_comparison.npz
+├── control_comparison_summary.png
+├── control_tracking_xy.png
+├── control_tracking.gif
+└── individual_media/
+```
+
+summary JSONには`rmse_xy`、`success_ratio`、`mean_solve_time`を保存します。
+
+## 既知の注意点
+
+- TransformerはMPPIのみ対応し、acados/L4CasADi接続は未実装です。
+- Williamsモードのhard clippingは、制約なしGaussian MPPIの理論仮定から外れます。
+- `success_ratio`は主にsolver出力が有限であることを表し、良好な追従性能を保証しません。
+- `--max_steps`を省略すると`num_laps`分を実行します。デフォルトは1周です。
+- MPPIは大量のtrajectoryを反復rolloutするため、特にTransformerではGPUを推奨します。
+- Matplotlibの`Axes3D`、pandasの`numexpr`/`bottleneck`、PyTorchのnested tensorに関する警告は、通常は2D閉ループシミュレーションを停止させるエラーではありません。
+- 生成物は`acados_generated/`、`checkpoints/`、`simulation_logs/`に置きます。
+
+## 補助資料
+
+- [`CHEATSHEET.md`](./CHEATSHEET.md): 数学、shape、学習、MPC/MPPI実装の詳しい解説
+- [`CODING_VOCAB.md`](./CODING_VOCAB.md): コードを読むための用語集
+- [`notebooks/mppi_check.ipynb`](./notebooks/mppi_check.ipynb): MPPI検証Notebook
+- [`notebooks/track_builder_demo.ipynb`](./notebooks/track_builder_demo.ipynb): 参照軌道生成デモ

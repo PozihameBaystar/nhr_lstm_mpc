@@ -5,6 +5,7 @@ import torch
 
 from nhr_lstm_mpc.predictors.history import HistoryPredictor
 from nhr_lstm_mpc.predictors.lstm import LSTMPredictor
+from nhr_lstm_mpc.predictors.transformer import TransformerPredictor
 
 
 def _quadratic_stage_cost(error, weight):
@@ -139,9 +140,22 @@ class _BaseLearnedMPPI:
                 tracking_cost = self._compute_state_tracking_cost(x_pred, x_ref_t)
 
                 if self.mode == "theory":
-                    adjusted_costs = tracking_cost + (
-                        nominal.unsqueeze(0) * self.inv_sigma_sq_t * noise
+                    # Canonical Williams MPPI for additive Gaussian control noise.
+                    # With Sigma = diag(noise_sigma^2), the path-integral
+                    # consistency condition is R_theory = lambda Sigma^{-1}.
+                    # The sampled trajectory cost contains the corresponding
+                    # 1/2 u^T R_theory u term and the importance-sampling
+                    # correction u_nom^T R_theory epsilon.
+                    #
+                    # Hard clipping makes the sampling distribution truncated,
+                    # so this remains the standard bounded-control practical
+                    # implementation rather than an exact unconstrained proof.
+                    r_theory = self.temperature * self.inv_sigma_sq_t
+                    control_cost = 0.5 * _quadratic_stage_cost(u_samples, r_theory.squeeze(0).squeeze(0).diag())
+                    cross_cost = (
+                        nominal.unsqueeze(0) * r_theory * noise
                     ).sum(dim=(1, 2))
+                    adjusted_costs = tracking_cost + control_cost + cross_cost
                     update_noise = noise
                 else:
                     input_cost = _quadratic_stage_cost(u_samples, self.R_t)
@@ -379,3 +393,25 @@ class LSTMMPPIController(_BaseLearnedMPPI):
             u_ref_window=u_ref_window,
             name="lstm_mppi",
         )
+
+
+class TransformerMPPIController(_BaseLearnedMPPI):
+    def __init__(self, checkpoint_path, **kwargs):
+        super().__init__(**kwargs)
+        self.predictor = TransformerPredictor(checkpoint_path, device=self.device)
+        self.model = self.predictor.model
+        self.model.eval()
+
+    def solve(self, x_hist, u_hist, x_ref_window, u_ref_window):
+        x_hist = torch.as_tensor(x_hist, dtype=torch.float32, device=self.device)
+        u_hist = torch.as_tensor(u_hist, dtype=torch.float32, device=self.device)
+
+        def rollout_fn(u_samples):
+            n = u_samples.shape[0]
+            return self.model.rollout(
+                x_hist.unsqueeze(0).expand(n, -1, -1),
+                u_hist.unsqueeze(0).expand(n, -1, -1),
+                u_samples,
+            )
+
+        return self._optimize(rollout_fn, x_ref_window, u_ref_window, "transformer_mppi")
