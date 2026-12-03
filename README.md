@@ -63,11 +63,11 @@ nhr_lstm_mpc/
 │   └── utils/                    # 共通処理
 ├── scripts/                      # データ生成・学習・評価・比較の入口
 ├── notebooks/                    # 調査・可視化用Notebook
-├── data/                         # 学習データCSV
+├── data/                         # 学習データCSV（git管理外。データ生成スクリプトで作成）
 ├── track_data/                   # 参照軌道CSV
 ├── checkpoints/                  # 学習済みcheckpoint
-├── simulation_logs/              # 閉ループ結果と可視化
-├── acados_generated/             # acados / L4CasADi生成物
+├── simulation_logs/              # 閉ループ結果と可視化（git管理外）
+├── acados_generated/             # acados / L4CasADi生成物（git管理外）
 ├── pyproject.toml
 ├── CHEATSHEET.md
 └── CODING_VOCAB.md
@@ -157,7 +157,7 @@ python3 -m scripts.train_transformer \
   --max_epochs 100
 ```
 
-現在保存されているTransformer checkpoint:
+同梱のTransformer checkpoint（`checkpoints/transformer_model.pth`）の設定:
 
 ```text
 history_steps   = 5
@@ -284,29 +284,27 @@ python3 -m scripts.compare_control_sim \
 --mppi_device
 ```
 
-## 保存済みTransformer実験の参考値
+## 参考結果
 
-現在のsummaryには次の結果があります。Williams側の保存結果は、cross termが二重に入っていた旧コスト式で生成されたものです。Williamsモードの比較には再実行が必要です。
+同梱のcheckpointで参照軌道を1周（357ステップ、`dt = 0.05 s`）したときの値です。MPPIは既定パラメータで、Williamsモードは`--use_reference_input`付き、GPUはRTX 4050 Laptopです。
 
-| 実験 | XY RMSE | success ratio | 平均計算時間 |
-|---|---:|---:|---:|
-| Transformer + naive MPPI | 0.0231 m | 1.0 | 1.0415 s/step |
-| Transformer + Williams MPPI | 0.3526 m | 1.0 | 0.7222 s/step |
+| モデル | 制御器 | XY RMSE | 1ステップの平均計算時間 |
+|---|---|---:|---:|
+| 厳密 | acados MPC | 0.018 m | 0.1 ms |
+| 厳密 | MPPI（naive） | 0.025 m | 32 ms |
+| 厳密 | MPPI（Williams） | 0.028 m | 17 ms |
+| History MLP | acados MPC | 0.038 m | 12 ms |
+| History MLP | MPPI（naive） | 0.026 m | 168 ms |
+| History MLP | MPPI（Williams） | 0.029 m | 84 ms |
+| LSTM | acados MPC | 0.020 m | 303 ms |
+| LSTM | MPPI（naive） | 0.025 m | 240 ms |
+| LSTM | MPPI（Williams） | 0.028 m | 125 ms |
+| Transformer | MPPI（naive） | 0.023 m | 1031 ms |
+| Transformer | MPPI（Williams） | 0.028 m | 756 ms |
 
-```text
-simulation_logs/transformer_mppi/
-simulation_logs/transformer_mppi_williams/
-```
-
-厳密モデル + Williams MPPI（`baseline_mppi`、既定パラメータ、1周）で、コスト式の修正前後を比べると次のとおりです。
-
-| 条件 | XY RMSE | 平均v（参照0.2 m/s） |
-|---|---:|---:|
-| 旧コスト式 | 0.350 m | 0.071 m/s |
-| 修正後、`u_target = 0` | 0.248 m | 0.107 m/s |
-| 修正後、`--use_reference_input` | 0.028 m | 0.200 m/s |
-
-`u_target = 0`では`R_theory = lambda * Sigma^(-1)`がnominalをゼロ側へ強く引くため、速度が出ずに参照から遅れます。Williamsモードでは`--use_reference_input`を付けて実行してください。
+- WilliamsモードはnaiveモードよりRMSEがわずかに大きい一方、入力の変化量は5〜10倍小さく、滑らかです。
+- History MLP + acados MPCは入力が振動しやすい傾向があります。
+- 制御周期50 ms以内に収まるのは、厳密モデルの2つとHistory MLP + acados MPCです。
 
 ## 出力
 
@@ -324,7 +322,7 @@ summary JSONには`rmse_xy`、`success_ratio`、`mean_solve_time`を保存しま
 ## 既知の注意点
 
 - TransformerはMPPIのみ対応し、acados/L4CasADi接続は未実装です。
-- L4CasADiに渡すモデルでは、`x[..., i] = ...`のようなin-placeのスライス代入を使わないでください。L4CasADiがヤコビアンをトレースする過程（`make_fx(functionalize(vmap(jacrev(model))))`）で、forward値は正しいままヤコビアンだけが壊れます。以前のLSTMはこれが原因で、acados MPCが誤った勾配で最適化して破綻していました。`AcadosLearnedMPC`はソルバ生成時にL4CasADiのヤコビアンをtorch autogradと照合し、一致しなければ`RuntimeError`を出します。
+- L4CasADiに渡すモデルでは、`x[..., i] = ...`のようなin-placeのスライス代入を使わないでください。L4CasADiがヤコビアンをトレースする過程（`make_fx(functionalize(vmap(jacrev(model))))`）で、forward値は正しいままヤコビアンだけが壊れ、acados MPCが誤った勾配で最適化して破綻します。`AcadosLearnedMPC`はソルバ生成時にL4CasADiのヤコビアンをtorch autogradと照合し、一致しなければ`RuntimeError`を出します。
 - Williamsモードのhard clippingは、制約なしGaussian MPPIの理論仮定から外れます。
 - `success_ratio`は主にsolver出力が有限であることを表し、良好な追従性能を保証しません。
 - `--max_steps`を省略すると`num_laps`分を実行します。デフォルトは1周です。
