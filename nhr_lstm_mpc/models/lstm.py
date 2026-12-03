@@ -73,14 +73,13 @@ class LSTMDynamicsModel(nn.Module):
         if self.x_dim < 4:
             return x
 
-        c = x[..., 2]
-        s = x[..., 3]
-        norm = torch.sqrt(torch.clamp(c * c + s * s, min=1e-12))
-
-        x_out = x.clone()
-        x_out[..., 2] = c / norm
-        x_out[..., 3] = s / norm
-        return x_out
+        # 注意: x_out[..., 2] = ... のような in-place 代入にしないこと.
+        # L4CasADi はヤコビアンを make_fx(functionalize(vmap(jacrev(model)))) でトレースするが,
+        # in-place のスライス代入があると forward 値は正しいままヤコビアンだけが壊れる
+        # (learned acados MPC が誤った勾配で最適化して破綻する).
+        cs = x[..., 2:4]
+        norm = torch.sqrt(torch.clamp((cs * cs).sum(dim=-1, keepdim=True), min=1e-12))
+        return torch.cat((x[..., :2], cs / norm, x[..., 4:]), dim=-1)
 
     def init_hidden(self, batch_size, device=None, dtype=None):
         param = next(self.parameters())

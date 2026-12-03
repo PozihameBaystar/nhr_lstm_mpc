@@ -4,6 +4,7 @@ import time
 import casadi as ca
 import l4casadi
 import numpy as np
+import torch
 from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 
 
@@ -40,6 +41,8 @@ def export_learned_discrete_model(wrapper, name, build_dir):
     state_start, state_end, x_dim = _get_current_state_slice(wrapper)
     x_curr = x[state_start:state_end]
 
+    _verify_l4casadi_jacobian(wrapper, x, u, x_next)
+
     model.x = x
     model.u = u
     model.disc_dyn_expr = x_next
@@ -47,6 +50,33 @@ def export_learned_discrete_model(wrapper, name, build_dir):
     model.cost_y_expr_e = x_curr
     model.dyn_ext_fun_type = "casadi"
     return model, l4c_model, x_dim
+
+
+def _verify_l4casadi_jacobian(wrapper, x, u, x_next, num_points=2, seed=0, rtol=1e-3):
+    """
+    L4CasADi が生成したヤコビアンを torch autograd と突き合わせる.
+
+    L4CasADi は model をトレースしてヤコビアンを作るため, model 内の in-place 演算などで
+    forward 値は正しいままヤコビアンだけが壊れることがある. その場合 acados は誤った勾配で
+    最適化して破綻するので, ソルバ生成前にここで検出する.
+    """
+    jac_fn = ca.Function("l4c_jac_check", [x, u], [ca.jacobian(x_next, ca.vertcat(x, u))])
+    generator = torch.Generator().manual_seed(seed)
+    for _ in range(num_points):
+        xu = 0.3 * torch.randn(1, wrapper.z_dim + wrapper.u_dim, generator=generator)
+        z_np = xu[0, :wrapper.z_dim].double().numpy()
+        u_np = xu[0, wrapper.z_dim:].double().numpy()
+        jac_l4c = np.asarray(jac_fn(z_np, u_np))
+        jac_torch = torch.autograd.functional.jacobian(lambda a: wrapper(a)[0], xu)[:, 0, :].double().numpy()
+
+        err = float(np.max(np.abs(jac_l4c - jac_torch)))
+        tol = rtol * max(1.0, float(np.max(np.abs(jac_torch))))
+        if not np.isfinite(err) or err > tol:
+            raise RuntimeError(
+                f"L4CasADi Jacobian mismatch for {type(wrapper).__name__}: "
+                f"max|J_l4casadi - J_torch| = {err:.3e} > {tol:.3e}. "
+                "model 内の in-place 演算 (x[..., i] = ...) が L4CasADi のトレースを壊していないか確認してください."
+            )
 
 
 class AcadosLearnedMPC:
