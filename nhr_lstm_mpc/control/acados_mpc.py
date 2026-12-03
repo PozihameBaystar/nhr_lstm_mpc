@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import casadi
 from acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
@@ -127,7 +129,9 @@ class AcadosNHRMPC:
         self._set_stage_refs(x_ref_window, u_ref_window)
         self._warm_start(x0, x_ref_window, u_ref_window)
 
+        tic = time.perf_counter()
         status = self.solver.solve()
+        solve_time = time.perf_counter() - tic
 
         x_opt = np.vstack([self.solver.get(k, "x") for k in range(self.horizon + 1)])
         u_opt = np.vstack([self.solver.get(k, "u") for k in range(self.horizon)])
@@ -141,4 +145,5 @@ class AcadosNHRMPC:
             "u_opt": u_opt,
             "x_opt": x_opt,
             "acados_status": int(status),
+            "solve_time": solve_time,
         }

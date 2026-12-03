@@ -123,8 +123,17 @@ class _BaseLearnedMPPI:
         return stage_cost + terminal_cost
 
     def _optimize(self, rollout_fn, x_ref_window, u_ref_window, name):
+        """
+        u_ref_window: (H, u_dim) の入力目標. 入力コストは u - u_ref_window で評価する.
+        参照入力を使わない場合は呼び出し側でゼロ配列を渡す (acados MPC と同じ扱い).
+        """
         x_ref_t = torch.as_tensor(
             np.asarray(x_ref_window, dtype=np.float32),
+            dtype=torch.float32,
+            device=self.device,
+        )
+        u_target_t = torch.as_tensor(
+            np.asarray(u_ref_window, dtype=np.float32).reshape(self.horizon, self.u_dim),
             dtype=torch.float32,
             device=self.device,
         )
@@ -136,31 +145,29 @@ class _BaseLearnedMPPI:
             for _ in range(self.num_iterations):
                 noise = self._sample_noise()
                 u_samples = _clip_controls(nominal.unsqueeze(0) + noise, self.u_min_t, self.u_max_t)
+                # clip 後に実際に加わった摂動. コスト評価と nominal 更新の両方でこれを使う.
+                perturbation = u_samples - nominal.unsqueeze(0)
                 x_pred = rollout_fn(u_samples)
                 tracking_cost = self._compute_state_tracking_cost(x_pred, x_ref_t)
 
                 if self.mode == "theory":
-                    # Canonical Williams MPPI for additive Gaussian control noise.
-                    # With Sigma = diag(noise_sigma^2), the path-integral
-                    # consistency condition is R_theory = lambda Sigma^{-1}.
-                    # The sampled trajectory cost contains the corresponding
-                    # 1/2 u^T R_theory u term and the importance-sampling
-                    # correction u_nom^T R_theory epsilon.
+                    # Williams 型 MPPI (加法 Gaussian 入力ノイズ, Sigma = diag(noise_sigma^2)).
+                    # 受動分布 N(u_target, Sigma) に対する尤度比から, サンプルコストは
+                    #   S = (状態コスト) + lambda * sum_t (u_nom_t - u_target_t)^T Sigma^{-1} eps_t
+                    # となる. 1/2 lambda (u_nom - u_target)^T Sigma^{-1} (u_nom - u_target) は
+                    # サンプル間で定数なので softmax で消え, 加える必要はない.
+                    # (これは R_theory = lambda Sigma^{-1} の入力コストを nominal に課すことと等価で,
+                    #  ユーザー指定の R は使わない.)
                     #
-                    # Hard clipping makes the sampling distribution truncated,
-                    # so this remains the standard bounded-control practical
-                    # implementation rather than an exact unconstrained proof.
-                    r_theory = self.temperature * self.inv_sigma_sq_t
-                    control_cost = 0.5 * _quadratic_stage_cost(u_samples, r_theory.squeeze(0).squeeze(0).diag())
-                    cross_cost = (
-                        nominal.unsqueeze(0) * r_theory * noise
+                    # hard clip によりサンプリング分布は切断 Gaussian になるため, eps には
+                    # clip 後の実効摂動を使う実用的な近似としている.
+                    control_cost = self.temperature * (
+                        (nominal - u_target_t).unsqueeze(0) * self.inv_sigma_sq_t * perturbation
                     ).sum(dim=(1, 2))
-                    adjusted_costs = tracking_cost + control_cost + cross_cost
-                    update_noise = noise
                 else:
-                    input_cost = _quadratic_stage_cost(u_samples, self.R_t)
-                    adjusted_costs = tracking_cost + input_cost
-                    update_noise = u_samples - nominal.unsqueeze(0)
+                    control_cost = _quadratic_stage_cost(u_samples - u_target_t.unsqueeze(0), self.R_t)
+                adjusted_costs = tracking_cost + control_cost
+                update_noise = perturbation
 
                 finite_mask = torch.isfinite(x_pred).all(dim=2).all(dim=1) & torch.isfinite(adjusted_costs)
                 large_cost = torch.full_like(adjusted_costs, 1.0e12)

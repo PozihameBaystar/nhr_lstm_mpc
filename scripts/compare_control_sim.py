@@ -287,19 +287,6 @@ def build_weight_matrices(args):
 
 
 def build_results(args):
-    valid_controllers = {
-        "baseline_acados",
-        "baseline_mppi",
-        "history_mlp_acados",
-        "history_mlp_mppi",
-        "lstm_acados",
-        "lstm_mppi",
-        "transformer_mppi",
-    }
-    invalid = [name for name in args.controllers if name not in valid_controllers]
-    if invalid:
-        raise ValueError(f"unknown controllers: {invalid}")
-
     mppi_noise_sigma = None
     if args.mppi_noise_sigma_v is not None or args.mppi_noise_sigma_omega is not None:
         if args.mppi_noise_sigma_v is None or args.mppi_noise_sigma_omega is None:
@@ -311,133 +298,52 @@ def build_results(args):
 
     Q, R, Qf = build_weight_matrices(args)
 
+    common_kwargs = dict(
+        ref_path=args.ref_path,
+        control_dt=args.control_dt,
+        horizon=args.horizon,
+        Q=Q,
+        R=R,
+        Qf=Qf,
+        max_steps=args.max_steps,
+        num_laps=args.num_laps,
+        reference_mode=args.reference_mode,
+        reference_search_window=args.reference_search_window,
+        use_reference_input=args.use_reference_input,
+        show_progress=args.show_progress,
+    )
+    acados_kwargs = dict(acados_nlp_solver_type=args.acados_nlp_solver_type)
+    mppi_kwargs = dict(
+        num_samples=args.mppi_num_samples,
+        num_iterations=args.mppi_num_iterations,
+        temperature=args.mppi_temperature,
+        noise_sigma=mppi_noise_sigma,
+        gamma=args.mppi_gamma,
+        seed=args.mppi_seed,
+        device=args.mppi_device,
+    )
+
+    # name -> (実行関数, controller 固有の引数)
     controller_map = {
-        "baseline_acados": lambda: run_baseline_acados_sim(
-            ref_path=args.ref_path,
-            control_dt=args.control_dt,
-            horizon=args.horizon,
-            Q=Q,
-            R=R,
-            Qf=Qf,
-            acados_nlp_solver_type=args.acados_nlp_solver_type,
-            save_path=os.path.join(args.save_prefix, "baseline_acados_comparison.npz"),
-            max_steps=args.max_steps,
-            num_laps=args.num_laps,
-            reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window,
-            use_reference_input=args.use_reference_input,
-            show_progress=args.show_progress,
-        ),
-        "baseline_mppi": lambda: run_baseline_mppi_sim(
-            ref_path=args.ref_path,
-            control_dt=args.control_dt,
-            horizon=args.horizon,
-            Q=Q,
-            R=R,
-            Qf=Qf,
-            num_samples=args.mppi_num_samples,
-            num_iterations=args.mppi_num_iterations,
-            temperature=args.mppi_temperature,
-            noise_sigma=mppi_noise_sigma,
-            gamma=args.mppi_gamma,
-            seed=args.mppi_seed,
-            device=args.mppi_device,
-            save_path=os.path.join(args.save_prefix, "baseline_mppi_comparison.npz"),
-            max_steps=args.max_steps,
-            num_laps=args.num_laps,
-            reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window,
-            show_progress=args.show_progress,
-        ),
-        "history_mlp_acados": lambda: run_history_acados_sim(
-            checkpoint_path=args.history_checkpoint,
-            ref_path=args.ref_path,
-            control_dt=args.control_dt,
-            horizon=args.horizon,
-            Q=Q,
-            R=R,
-            Qf=Qf,
-            acados_nlp_solver_type=args.acados_nlp_solver_type,
-            save_path=os.path.join(args.save_prefix, "history_mlp_acados_comparison.npz"),
-            max_steps=args.max_steps,
-            num_laps=args.num_laps,
-            reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window,
-            use_reference_input=args.use_reference_input,
-            show_progress=args.show_progress,
-        ),
-        "history_mlp_mppi": lambda: run_history_mppi_sim(
-            checkpoint_path=args.history_checkpoint,
-            ref_path=args.ref_path,
-            control_dt=args.control_dt,
-            horizon=args.horizon,
-            Q=Q,
-            R=R,
-            Qf=Qf,
-            num_samples=args.mppi_num_samples,
-            num_iterations=args.mppi_num_iterations,
-            temperature=args.mppi_temperature,
-            noise_sigma=mppi_noise_sigma,
-            gamma=args.mppi_gamma,
-            seed=args.mppi_seed,
-            device=args.mppi_device,
-            save_path=os.path.join(args.save_prefix, "history_mlp_mppi_comparison.npz"),
-            max_steps=args.max_steps,
-            num_laps=args.num_laps,
-            reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window,
-            show_progress=args.show_progress,
-        ),
-        "lstm_acados": lambda: run_lstm_acados_sim(
-            checkpoint_path=args.lstm_checkpoint,
-            ref_path=args.ref_path,
-            control_dt=args.control_dt,
-            horizon=args.horizon,
-            Q=Q,
-            R=R,
-            Qf=Qf,
-            acados_nlp_solver_type=args.acados_nlp_solver_type,
-            save_path=os.path.join(args.save_prefix, "lstm_acados_comparison.npz"),
-            max_steps=args.max_steps,
-            num_laps=args.num_laps,
-            reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window,
-            use_reference_input=args.use_reference_input,
-            show_progress=args.show_progress,
-        ),
-        "lstm_mppi": lambda: run_lstm_mppi_sim(
-            checkpoint_path=args.lstm_checkpoint,
-            ref_path=args.ref_path,
-            control_dt=args.control_dt,
-            horizon=args.horizon,
-            Q=Q,
-            R=R,
-            Qf=Qf,
-            num_samples=args.mppi_num_samples,
-            num_iterations=args.mppi_num_iterations,
-            temperature=args.mppi_temperature,
-            noise_sigma=mppi_noise_sigma,
-            gamma=args.mppi_gamma,
-            seed=args.mppi_seed,
-            device=args.mppi_device,
-            save_path=os.path.join(args.save_prefix, "lstm_mppi_comparison.npz"),
-            max_steps=args.max_steps,
-            num_laps=args.num_laps,
-            reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window,
-            show_progress=args.show_progress,
-        ),
-        "transformer_mppi": lambda: run_transformer_mppi_sim(
-            checkpoint_path=args.transformer_checkpoint, ref_path=args.ref_path, control_dt=args.control_dt,
-            horizon=args.horizon, Q=Q, R=R, Qf=Qf, num_samples=args.mppi_num_samples,
-            num_iterations=args.mppi_num_iterations, temperature=args.mppi_temperature,
-            noise_sigma=mppi_noise_sigma, gamma=args.mppi_gamma, seed=args.mppi_seed,
-            device=args.mppi_device, save_path=os.path.join(args.save_prefix, "transformer_mppi_comparison.npz"),
-            max_steps=args.max_steps, num_laps=args.num_laps, reference_mode=args.reference_mode,
-            reference_search_window=args.reference_search_window, show_progress=args.show_progress,
-        ),
+        "baseline_acados": (run_baseline_acados_sim, acados_kwargs),
+        "baseline_mppi": (run_baseline_mppi_sim, mppi_kwargs),
+        "history_mlp_acados": (run_history_acados_sim, dict(checkpoint_path=args.history_checkpoint, **acados_kwargs)),
+        "history_mlp_mppi": (run_history_mppi_sim, dict(checkpoint_path=args.history_checkpoint, **mppi_kwargs)),
+        "lstm_acados": (run_lstm_acados_sim, dict(checkpoint_path=args.lstm_checkpoint, **acados_kwargs)),
+        "lstm_mppi": (run_lstm_mppi_sim, dict(checkpoint_path=args.lstm_checkpoint, **mppi_kwargs)),
+        "transformer_mppi": (run_transformer_mppi_sim, dict(checkpoint_path=args.transformer_checkpoint, **mppi_kwargs)),
     }
-    return [controller_map[name]() for name in args.controllers]
+
+    invalid = [name for name in args.controllers if name not in controller_map]
+    if invalid:
+        raise ValueError(f"unknown controllers: {invalid}")
+
+    results = []
+    for name in args.controllers:
+        run_fn, specific_kwargs = controller_map[name]
+        save_path = os.path.join(args.save_prefix, f"{name}_comparison.npz")
+        results.append(run_fn(save_path=save_path, **common_kwargs, **specific_kwargs))
+    return results
 
 
 def main():

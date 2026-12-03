@@ -69,7 +69,8 @@ def build_history_augmented_state(state_log, input_log, history_steps, u_dim=2):
     return np.concatenate(parts, axis=0).astype(np.float64)
 
 
-def build_lstm_augmented_state(state_log, input_log, predictor):
+def compute_lstm_initial_state(state_log, input_log, predictor):
+    """直近 warmup_steps の実測系列から (x_curr, h, c) を float32 で返す."""
     x_curr = np.asarray(state_log[-1], dtype=np.float32)
     warmup_steps = predictor.config["warmup_steps"]
     hidden_dim = predictor.config["hidden_dim"]
@@ -80,7 +81,11 @@ def build_lstm_augmented_state(state_log, input_log, predictor):
     else:
         h = np.zeros(hidden_dim, dtype=np.float32)
         c = np.zeros(hidden_dim, dtype=np.float32)
+    return x_curr, h, c
 
+
+def build_lstm_augmented_state(state_log, input_log, predictor):
+    x_curr, h, c = compute_lstm_initial_state(state_log, input_log, predictor)
     return np.concatenate((x_curr.astype(np.float64), h.astype(np.float64), c.astype(np.float64)), axis=0)
 
 
