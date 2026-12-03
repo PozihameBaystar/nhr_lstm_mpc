@@ -87,7 +87,7 @@ def ss_disc_zoh_nhr(
     v, omega = u
 
     # Compute next state using the discrete-time NHR equations with ZOH
-    if omega >= 1e-2:
+    if abs(omega) >= 1e-2:
         x_next = x_pos + v / omega * (np.sin(theta + omega * dt) - np.sin(theta))
         y_next = y_pos - v / omega * (np.cos(theta + omega * dt) - np.cos(theta))
     else:

@@ -39,11 +39,13 @@ def main():
         metrics = []
         for loader, training in ((train_loader, True), (val_loader, False)):
             model.train(training); total = 0.0; count = 0
-            for batch in loader:
-                batch = batch_to_device(batch, device); pred = model.rollout(batch["x_hist"], batch["u_hist"], batch["u_roll"])
-                loss = F.mse_loss(model.normalize_state(pred), model.normalize_state(batch["x_target"]))
-                if training: opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step()
-                n = batch["x_hist"].shape[0]; total += float(loss.detach()) * n; count += n
+            # 検証時は計算グラフを作らない
+            with torch.set_grad_enabled(training):
+                for batch in loader:
+                    batch = batch_to_device(batch, device); pred = model.rollout(batch["x_hist"], batch["u_hist"], batch["u_roll"])
+                    loss = F.mse_loss(model.normalize_state(pred), model.normalize_state(batch["x_target"]))
+                    if training: opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step()
+                    n = batch["x_hist"].shape[0]; total += float(loss.detach()) * n; count += n
             metrics.append(total / max(count, 1))
         print(f"Epoch {epoch:03d}/{a.max_epochs:03d} | train {metrics[0]:.6f} | val {metrics[1]:.6f}")
         if metrics[1] < best:
