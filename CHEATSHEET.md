@@ -522,6 +522,40 @@ PyTorch モデルを `l4casadi` で CasADi / acados に橋渡ししています�
 
 ことです。
 
+もう一つの落とし穴として、L4CasADi はヤコビアンを
+`make_fx(functionalize(vmap(jacrev(model))))` でトレースして作ります。
+model 内に `x_out[..., 2] = c / norm` のような in-place のスライス代入があると、
+**forward 値は正しいのにヤコビアンだけが壊れる**ことがあります。
+以前の `LSTMDynamicsModel._project_orientation` がまさにこれで、ヤコビアンの x 位置の行に
+sinθ の行の微分がそのまま入っていました (c, s の行も破損)。acados はこの誤った勾配で最適化し、
+入力の bang-bang と QP の `ACADOS_MINSTEP` を引き起こしていました。
+最小再現 (LSTM も L4CasADi も不要。`torch 2.8.0.dev20250411` で確認):
+
+```python
+import torch
+from torch.func import jacrev, vmap, functionalize
+
+def proj_inplace(x):                      # 修正前と同じ書き方
+    c, s = x[..., 2], x[..., 3]
+    r = torch.sqrt(c * c + s * s)
+    out = x.clone()
+    out[..., 2] = c / r
+    out[..., 3] = s / r
+    return out
+
+x = torch.tensor([[10.0, 20.0, 0.6, 0.8]])
+J = lambda a: vmap(jacrev(proj_inplace))(a[:, None])[:, 0]   # L4CasADi と同じ組み方
+print(jacrev(proj_inplace)(x[0]))                                         # 正しい
+print(functionalize(J, remove="mutations_and_views")(x)[0, :, 0, :])      # 壊れる
+# 正しい:  x 行 = [1, 0, 0, 0],          c,s 行 = [[0.64, -0.48], [-0.48, 0.36]]
+# 壊れる:  x 行 = [0, 0, -0.48, 0.36] (= s 行),  c,s 行 = 単位行列 (上書き前のコピーの微分)
+```
+
+`jacrev` 単体、`vmap(jacrev)`、`make_fx(vmap(jacrev))` では正しく、`functionalize` を通した時点で壊れます。
+
+今は `torch.cat` による out-of-place 実装にしてあり、`AcadosLearnedMPC` の生成時に
+L4CasADi のヤコビアンを torch autograd と照合するチェック (`_verify_l4casadi_jacobian`) が走ります。
+
 ### 10.3 warm start
 
 acados は前回解を 1 ステップ左シフトして初期化します。
@@ -566,13 +600,13 @@ J^{(k)} =
 \left[
 (x_t^{(k)}-x_t^{\mathrm{ref}})^T Q (x_t^{(k)}-x_t^{\mathrm{ref}})
 +
-u_t^{(k)T} R u_t^{(k)}
+(u_t^{(k)}-u_t^{\mathrm{tgt}})^T R (u_t^{(k)}-u_t^{\mathrm{tgt}})
 \right]
 +
 (x_N^{(k)}-x_N^{\mathrm{ref}})^T Q_f (x_N^{(k)}-x_N^{\mathrm{ref}})
 ```
 
-です。
+です。`u^tgt` は `--use_reference_input` を付けたとき参照入力、付けないときゼロです (acados MPC と同じ扱い)。
 
 重みは
 
@@ -595,7 +629,7 @@ w_k \propto \exp\left(-\frac{J^{(k)} - \beta}{\lambda}\right)
 Williams 系の理論モードでは、
 
 - state-only cost
-- cross term `u^T Sigma^{-1} epsilon`
+- cross term `lambda (u - u_tgt)^T Sigma^{-1} epsilon`
 
 を使います。
 
@@ -603,13 +637,31 @@ Williams 系の理論モードでは、
 S^{(k)} =
 \sum_t q(x_t^{(k)}) + \phi(x_N^{(k)})
 +
-\sum_t \bar u_t^T \Sigma^{-1}\epsilon_t^{(k)}
+\lambda \sum_t (\bar u_t - u_t^{\mathrm{tgt}})^T \Sigma^{-1}\epsilon_t^{(k)}
 ```
 
+受動分布を $p = \mathcal N(u^{\mathrm{tgt}}, \Sigma)$、サンプリング分布を $q = \mathcal N(\bar u, \Sigma)$ とすると、
+
+```math
+\frac{p(\bar u + \epsilon)}{q(\bar u + \epsilon)}
+= \exp\left(
+-(\bar u - u^{\mathrm{tgt}})^T \Sigma^{-1}\epsilon
+-\tfrac12 (\bar u - u^{\mathrm{tgt}})^T \Sigma^{-1}(\bar u - u^{\mathrm{tgt}})
+\right)
+```
+
+なので、cross term は尤度比そのものです。第2項はサンプル間で定数なので softmax で消えます。
+つまり nominal に $R_{\mathrm{theory}} = \lambda \Sigma^{-1}$ の入力コストを課すことと等価で、ユーザー指定の $R$ は使いません。
+
+注意: ここに $\tfrac12 v^T R_{\mathrm{theory}} v$ ($v = \bar u + \epsilon$) を**さらに**足すと、
+展開した $\bar u^T R_{\mathrm{theory}} \epsilon$ が cross term と重複し、余計な $\tfrac12 \epsilon^T R_{\mathrm{theory}} \epsilon$ も入ります
+(以前の実装はこの形になっていました)。
+
+入力 clip があるため、実装では $\epsilon$ に clip 後の実効摂動 $\mathrm{clip}(\bar u + \epsilon) - \bar u$ を使います。
 更新は
 
 ```math
-\bar U \leftarrow \bar U + \sum_k w_k E^{(k)}
+\bar U \leftarrow \bar U + \sum_k w_k E^{(k)}_{\mathrm{eff}}
 ```
 
 です。
@@ -623,6 +675,7 @@ S^{(k)} =
 - learned dynamics のモデル誤差
 - 参照の進め方のズレ
 - 入力二次コストがないため、実務上の入力の暴れを抑えにくい
+- 逆に $R_{\mathrm{theory}} = \lambda\Sigma^{-1}$ はノイズを小さくすると非常に大きくなり、`u_tgt = 0` だと nominal がゼロ側へ強く引かれて追従が遅れる
 
 そのため、この repo のような learned dynamics つきの追従問題では、
 naive の方が閉ループ性能で勝つことは珍しくありません。
@@ -1471,45 +1524,27 @@ summary は軽量辞書、raw は配列群、と分けてください。
 ## 36. 「シミュレーションを書く」ときの実務テンプレート
 
 新しい controller を 1 つ追加するときの骨格はこれです。
+閉ループ本体 (参照取得 → solve → clip → 真のダイナミクスで更新 → ログ → summary/保存) は
+[closed_loop.py](./nhr_lstm_mpc/simulation/closed_loop.py) の `_run_closed_loop` に共通化してあるので、
+controller の生成と `solve_fn` だけを書けば済みます。
 
 ```python
-def run_new_controller_sim(...):
+def run_new_controller_sim(..., use_reference_input=False, ...):
+    ref_manager = ReferenceManager(ref_path, dt=control_dt, num_laps=num_laps)
     controller = NewController(...)
 
-    x = get_default_initial_state(ref_manager)
-    x_log = [x.copy()]
-    x_ref_log = [x_ref_init]
-    u_log = []
-    err_log = []
-    status_log = []
-    solve_times = []
+    def solve_fn(x_log, u_log, x_ref_window, u_cost_window):
+        # x_log[-1] が現在状態. 履歴が必要なモデルは x_log / u_log から切り出す.
+        # 戻り値は少なくとも "u0", "status", "solve_time" を持つ dict.
+        return controller.solve(x_log[-1], x_ref_window, u_cost_window)
 
-    for k in range(sim_steps):
-        ref_index, x_ref_window, u_ref_window, _, x_ref_next = _get_reference_bundle(...)
-        sol = controller.solve(...)
-
-        u = np.clip(sol["u0"], u_min, u_max)
-        x = true_dynamics(x, u, dt)
-
-        x_log.append(x.copy())
-        x_ref_log.append(x_ref_next)
-        u_log.append(u.copy())
-        err_log.append(x[:2] - x_ref_next[:2])
-        status_log.append(sol["status"])
-        solve_times.append(sol["solve_time"])
-
-    result = {
-        "name": "new_controller",
-        "x_log": np.asarray(x_log),
-        "x_ref_log": np.asarray(x_ref_log),
-        "u_log": np.asarray(u_log),
-        "err_log": np.asarray(err_log),
-        "status_log": np.asarray(status_log),
-        "solve_times": np.asarray(solve_times),
-    }
-    result.update(summarize_closed_loop(...))
-    save_closed_loop_result(path, **result)
-    return result
+    return _run_closed_loop(
+        "new_controller", ref_manager, solve_fn,
+        control_dt=control_dt, horizon=horizon, u_min=u_min, u_max=u_max,
+        save_path=save_path, max_steps=max_steps, use_reference_input=use_reference_input,
+        show_progress=show_progress, reference_mode=reference_mode,
+        reference_search_window=reference_search_window,
+    )
 ```
 
 このテンプレートを守ると、

@@ -240,7 +240,9 @@ python3 -m scripts.compare_control_sim \
 --mppi_gamma 0.0
 ```
 
-追従コストと通常の入力コストからサンプル重みを計算し、clip後の入力変化を重み付き平均します。デフォルトはこちらです。
+追従コストと通常の入力コスト`(u - u_target)^T R (u - u_target)`からサンプル重みを計算し、clip後の入力変化を重み付き平均します。デフォルトはこちらです。
+
+`u_target`は`--use_reference_input`を付けると参照軌道から推定した入力、付けなければゼロです。このフラグはacados MPCとMPPIの両方に同じ意味で効きます。
 
 ### Williamsモード
 
@@ -248,9 +250,15 @@ python3 -m scripts.compare_control_sim \
 --mppi_gamma 1.0
 ```
 
-加法Gaussian制御ノイズを仮定し、`R_theory = lambda * Sigma^(-1)`として、サンプル入力コストとimportance-samplingのcross termを含めます。
+加法Gaussian制御ノイズ`Sigma = diag(noise_sigma^2)`と受動分布`N(u_target, Sigma)`を仮定し、サンプルコストを次のようにします。
 
-ただし、入力上下限制約のためにサンプルをhard clipしています。この場合、サンプリング分布は制約なしGaussian MPPIの導出とは完全には一致しません。現在のWilliamsモードは「標準的なWilliams型MPPIを有界入力へ実用的に適用したもの」と位置づけます。
+```text
+S = (状態の追従コスト) + lambda * sum_t (u_nom_t - u_target_t)^T Sigma^(-1) eps_t
+```
+
+第2項はimportance samplingの尤度比から出るcross termです。これはnominalに`R_theory = lambda * Sigma^(-1)`の入力コストを課すことと等価なので、`--R_diag`はこのモードでは使われません。既定値（`lambda=1`, `sigma_v=0.12`）では`R_theory`のv成分が約69になり、naiveモードの`R`よりはるかに大きい点に注意してください。`u_target=0`のままだとnominalが強くゼロ側へ引かれるため、`--use_reference_input`との併用を推奨します。
+
+入力上下限制約のためにサンプルをhard clipしているので、`eps`にはclip後の実効摂動`clip(u_nom + eps) - u_nom`を使います。この場合、サンプリング分布は制約なしGaussian MPPIの導出とは完全には一致しません。現在のWilliamsモードは「標準的なWilliams型MPPIを有界入力へ実用的に適用したもの」と位置づけます。
 
 Transformer + Williamsモードを1周実行する例:
 
@@ -259,6 +267,7 @@ python3 -m scripts.compare_control_sim \
   --controllers transformer_mppi \
   --transformer_checkpoint ./checkpoints/transformer_model.pth \
   --mppi_gamma 1.0 \
+  --use_reference_input \
   --save_prefix ./simulation_logs/transformer_mppi_williams \
   --summary_path ./simulation_logs/transformer_mppi_williams/summary.json
 ```
@@ -277,7 +286,7 @@ python3 -m scripts.compare_control_sim \
 
 ## 保存済みTransformer実験の参考値
 
-現在のsummaryには次の結果があります。Williams側の保存結果は現行のコスト式へ修正する前に生成された可能性があるため、両者とも参考値として扱い、厳密な比較では再実行してください。
+現在のsummaryには次の結果があります。Williams側の保存結果は、cross termが二重に入っていた旧コスト式で生成されたものです。Williamsモードの比較には再実行が必要です。
 
 | 実験 | XY RMSE | success ratio | 平均計算時間 |
 |---|---:|---:|---:|
@@ -289,7 +298,15 @@ simulation_logs/transformer_mppi/
 simulation_logs/transformer_mppi_williams/
 ```
 
-Williamsモードの追従精度が低いため、`temperature`、`noise_sigma`、サンプル数、入力clip率を含めた診断・調整が必要です。
+厳密モデル + Williams MPPI（`baseline_mppi`、既定パラメータ、1周）で、コスト式の修正前後を比べると次のとおりです。
+
+| 条件 | XY RMSE | 平均v（参照0.2 m/s） |
+|---|---:|---:|
+| 旧コスト式 | 0.350 m | 0.071 m/s |
+| 修正後、`u_target = 0` | 0.248 m | 0.107 m/s |
+| 修正後、`--use_reference_input` | 0.028 m | 0.200 m/s |
+
+`u_target = 0`では`R_theory = lambda * Sigma^(-1)`がnominalをゼロ側へ強く引くため、速度が出ずに参照から遅れます。Williamsモードでは`--use_reference_input`を付けて実行してください。
 
 ## 出力
 
@@ -307,6 +324,7 @@ summary JSONには`rmse_xy`、`success_ratio`、`mean_solve_time`を保存しま
 ## 既知の注意点
 
 - TransformerはMPPIのみ対応し、acados/L4CasADi接続は未実装です。
+- L4CasADiに渡すモデルでは、`x[..., i] = ...`のようなin-placeのスライス代入を使わないでください。L4CasADiがヤコビアンをトレースする過程（`make_fx(functionalize(vmap(jacrev(model))))`）で、forward値は正しいままヤコビアンだけが壊れます。以前のLSTMはこれが原因で、acados MPCが誤った勾配で最適化して破綻していました。`AcadosLearnedMPC`はソルバ生成時にL4CasADiのヤコビアンをtorch autogradと照合し、一致しなければ`RuntimeError`を出します。
 - Williamsモードのhard clippingは、制約なしGaussian MPPIの理論仮定から外れます。
 - `success_ratio`は主にsolver出力が有限であることを表し、良好な追従性能を保証しません。
 - `--max_steps`を省略すると`num_laps`分を実行します。デフォルトは1周です。
@@ -316,6 +334,7 @@ summary JSONには`rmse_xy`、`success_ratio`、`mean_solve_time`を保存しま
 
 ## 補助資料
 
+- [`AI_MODULE_GUIDE.md`](./AI_MODULE_GUIDE.md): AIにコードを書かせる前提で、どの部品をどう頼み、どう検収するかの教材
 - [`CHEATSHEET.md`](./CHEATSHEET.md): 数学、shape、学習、MPC/MPPI実装の詳しい解説
 - [`CODING_VOCAB.md`](./CODING_VOCAB.md): コードを読むための用語集
 - [`notebooks/mppi_check.ipynb`](./notebooks/mppi_check.ipynb): MPPI検証Notebook
