@@ -1,19 +1,28 @@
+# 注意: ディレクトリ名だけのパターン (例: data/) は「どの階層の同名ディレクトリにも」マッチする。
+# ルート直下だけを無視したいものは先頭に / を付ける (nhr_lstm_mpc/data/ を巻き込んだ前例あり)。
+
 # Python
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 *.egg-info/
-dist/
-build/
+/dist/
+/build/
 
-# Windows
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS / Windows
+.DS_Store
 *:Zone.Identifier
 
 # Virtual environments
-.venv/
-venv/
-env/
+/.venv/
+/venv/
+/env/
 
 # Jupyter
 .ipynb_checkpoints/
@@ -32,17 +41,21 @@ simulation_logs/*
 !simulation_logs/.gitkeep
 
 # acados generated code and JSON
-acados_generated/
+/acados_generated/
 *.acados.json
+# acados / L4CasADi の既定の出力先 (code_export_directory / build_dir 未指定時)
+/c_generated_code/
+/acados_ocp.json
+/_l4c_generated/
 
-# Dataset and track
-data/
+# Dataset (ルート直下の data/ だけ。nhr_lstm_mpc/data/ パッケージは追跡する)
+/data/
 # track_data/ is tracked
 
 # l4casadi build artifacts
 *.so
 *.dylib
 
-# Misc
+# Local agent / tool settings
 .codex
-.claude
+.claude/
